@@ -15,6 +15,8 @@ if (!Array.isArray(SET.hidden)) SET.hidden = [];
 if (!SET.custProds || typeof SET.custProds !== 'object') SET.custProds = {};
 if (!Array.isArray(SET.deliv)) SET.deliv = [];                     // 配達先（空なら全部の得意先を一覧に出す）
 if (!Array.isArray(SET.areaOrder)) SET.areaOrder = [];              // 自分で決めたカテゴリの順番（空なら初期の順）
+if (!SET.pins || typeof SET.pins !== 'object') SET.pins = {};       // 上に固定した店（得意先コード→固定した時刻。早い順に上から並ぶ）
+if (!SET.memoFix || typeof SET.memoFix !== 'object') SET.memoFix = {}; // 価格帳で直したメモ（得意先コード→文章。空文字なら出さない）。弥生より優先
 if (!SET.areaFix || typeof SET.areaFix !== 'object') SET.areaFix = {}; // 価格帳で直した地域（得意先コード→地域名）。弥生より優先
 if (!Array.isArray(SET.removed)) SET.removed = [];                 // タブレットで一覧から外した得意先（閉業など）
 if (!Array.isArray(SET.chains)) SET.chains = ['Aコープ', 'ロッキー']; // 地域とは別のタブにまとめるチェーン店
@@ -281,7 +283,7 @@ function renderList() {
   let rows = (q ? activeCustomers() : listCustomers()).filter(c => (q || areaOf(c) === UI.area) &&
     (!q || norm(c.name).includes(q) || norm(c.kana).includes(q) || norm(c.short).includes(q) || c.code.includes(q)));
   const ord = areaOrd;
-  rows.sort((a, b) => ord(areaOf(a)) - ord(areaOf(b)) || areaOf(a).localeCompare(areaOf(b), 'ja') || useCount(b.code) - useCount(a.code) || norm(a.kana || a.name).localeCompare(norm(b.kana || b.name), 'ja'));
+  rows.sort((a, b) => ord(areaOf(a)) - ord(areaOf(b)) || areaOf(a).localeCompare(areaOf(b), 'ja') || (SET.pins[a.code] || Infinity) - (SET.pins[b.code] || Infinity) || useCount(b.code) - useCount(a.code) || norm(a.kana || a.name).localeCompare(norm(b.kana || b.name), 'ja'));
   let html = `<div class="listhead"><button class="btn" data-act="pickdeliv">配達先を選ぶ</button><button class="btn" data-act="bulkarea">地域を直す</button></div>`, cur = null;
   const head = html;
   for (const c of rows) {
@@ -292,6 +294,7 @@ function renderList() {
     const dr = DRAFT[c.code] && Object.keys(DRAFT[c.code].qty).length;
     html += `<button class="row" data-c="${esc(c.code)}" aria-current="${UI.view === 'cust' && UI.sel === c.code}">
       <div class="grow"><div class="nm">${esc(c.name)}</div><div class="sub">${c.local ? '' : esc(c.code)}${chainOf(c) && c.area && !SET.areaFix[c.code] ? '　' + esc(c.area) : ''}${c.addr ? '　' + esc(c.addr.replace(/^石川県/, '')) : ''}</div></div>
+      ${SET.pins[c.code] ? '<span class="tag pin">固定</span>' : ''}
       ${c.local ? '<span class="tag tmp">追加</span>' : ''}
       ${q && SET.deliv.length && !isDeliv(c) ? '<span class="tag">配達先以外</span>' : ''}
       ${dr ? '<span class="tag draft">入力中</span>' : ''}
@@ -344,7 +347,7 @@ function renderDetail() {
       <div class="meta">${meta.map(m => `<span>${esc(m)}</span>`).join('')}${c.deal ? `<span class="${c.deal.includes('現金') ? 'cash' : ''}">${esc(c.deal)}</span>` : ''}</div>
       ${c.addr || c.tel ? `<div class="info" style="margin-top:6px">${esc(c.addr)}${c.tel ? '　TEL ' + esc(c.tel) : ''}</div>` : ''}
     </div>`;
-  if (c.memo) h += `<div class="note">${esc(c.memo)}</div>`;
+  if (memoOf(c)) h += `<div class="note">${esc(memoOf(c))}</div>`;
   if (c.local) h += `<div class="small">この得意先はタブレットで追加したものです。弥生販売にも登録してください（「データ更新」から一覧を書き出せます）。弥生に登録して読み込んだら、こちらは削除してください。</div>`;
   if (UI.confirm === 'rmcustomer') h += `<div class="confirm">${esc(c.name)} を${c.local ? '削除' : '一覧から外'}しますか？${c.local ? '' : '（弥生販売のデータは変わりません。あとで元に戻せます）'}<span class="btns"><button class="btn" data-act="cancelrm">やめる</button><button class="btn dan" data-act="dormcustomer">${c.local ? '削除する' : '外す'}</button></span></div>`;
   const tmp = TEMP[c.code] || {};
@@ -387,7 +390,7 @@ function renderDetail() {
     </div>`;
   }
   h += `<div class="plist">${rows || '<div class="empty">この店の商品がまだ決まっていません。上の「この店の商品を選ぶ」を押して、納品する商品にチェックを入れてください。</div>'}</div>
-    <div class="custacts"><button class="btn" data-act="openarea">地域を直す</button>${SET.deliv.length && !c.local ? `<button class="btn" data-act="togdeliv">${isDeliv(c) ? '配達先から外す' : '配達先に入れる'}</button>` : ''}${c.local ? '<button class="btn" data-act="editcustomer">得意先の情報を直す</button>' : ''}<button class="btn dan" data-act="rmcustomer">${c.local ? 'この得意先を削除' : '閉業などで一覧から外す'}</button></div>
+    <div class="custacts"><button class="btn" data-act="togpin">${SET.pins[c.code] ? '固定を外す' : '上に固定'}</button><button class="btn" data-act="openmemo">${memoOf(c) ? 'メモを直す' : 'メモを書く'}</button><button class="btn" data-act="openarea">地域を直す</button>${SET.deliv.length && !c.local ? `<button class="btn" data-act="togdeliv">${isDeliv(c) ? '配達先から外す' : '配達先に入れる'}</button>` : ''}${c.local ? '<button class="btn" data-act="editcustomer">得意先の情報を直す</button>' : ''}<button class="btn dan" data-act="rmcustomer">${c.local ? 'この得意先を削除' : '閉業などで一覧から外す'}</button></div>
     <p class="small">価格の数字を押すと、その店の仮の価格に変えられます。価格はすべて税抜。弥生販売の単価種類${c.rate !== 100 ? '・掛率' : ''}と個別価格表から計算しています。</p></div>`;
   const s = buildSlip(c, d);
   h += `<div class="slipbar"><div class="sum">
@@ -436,6 +439,7 @@ function overlayHTML() {
   }
   if (o.type === 'deliv') return delivHTML(o);
   if (o.type === 'area') return areaHTML(o);
+  if (o.type === 'memo') return memoHTML(o);
   if (o.type === 'aorder') return `<div class="overlay" data-act="close"><div class="sheet" role="dialog" aria-modal="true" aria-label="カテゴリの順番">
     <h2>カテゴリの順番（全端末共通）</h2>
     <div class="small">「▲」「▼」で動かし、「保存」を押してください。上から順に、一覧の上のタブが左から並びます。</div>
@@ -605,6 +609,8 @@ $('#detail').addEventListener('click', e => {
     a === 'rmcust' ? set.delete(k) : set.add(k); setCustProds(c.code, set); renderDetail();
   }
   else if (a === 'pickcust') { openPick(UI.sel); }
+  else if (a === 'togpin') { if (SET.pins[UI.sel]) delete SET.pins[UI.sel]; else SET.pins[UI.sel] = Date.now(); store.set('nh.settings', SET); render(); }
+  else if (a === 'openmemo') { UI.overlay = { type: 'memo', code: UI.sel }; UI.confirm = null; render(); }
   else if (a === 'openarea') { UI.overlay = { type: 'area', codes: [UI.sel] }; UI.confirm = null; render(); }
   else if (a === 'togdeliv') { SET.deliv = SET.deliv.includes(UI.sel) ? SET.deliv.filter(k => k !== UI.sel) : SET.deliv.concat(UI.sel); store.set('nh.settings', SET); render(); }
   else if (a === 'rmcustomer') { UI.confirm = 'rmcustomer'; renderDetail(); $('#detail').scrollTop = 0; }
@@ -652,6 +658,9 @@ $('#ov').addEventListener('click', async e => {
   else if (a === 'togp') { const h = UI.overlay.checked, k = t.dataset.code; h.has(k) ? h.delete(k) : h.add(k); const sc = $('#ov .overlay').scrollTop; $('#ov').innerHTML = overlayHTML(); $('#ov .overlay').scrollTop = sc; }
   else if (a === 'pickall') { DB.products.forEach(p => { if (p.show && pickShown(p.code, UI.overlay)) UI.overlay.checked.add(p.code); }); $('#ov').innerHTML = overlayHTML(); }
   else if (a === 'picknone') { UI.overlay.checked.clear(); $('#ov').innerHTML = overlayHTML(); }
+  else if (a === 'savememo') { setMemo(UI.overlay.code, $('#mm').value.trim()); }
+  else if (a === 'clearmemo') { setMemo(UI.overlay.code, ''); }
+  else if (a === 'resetmemo') { setMemo(UI.overlay.code, null); }
   else if (a === 'aorder') { UI.overlay = { type: 'aorder', list: areas() }; render(); }
   else if (a === 'aup' || a === 'adown' || a === 'atop') {
     const l = UI.overlay.list, i = +t.dataset.i, j = a === 'aup' ? i - 1 : a === 'adown' ? i + 1 : 0;
@@ -777,6 +786,23 @@ function areaHTML(o) {
     <div class="field"><label for="na"><b>新しい地域・分類を作る</b></label><div style="display:flex;gap:8px"><input id="na" maxlength="12" placeholder="例：輪島、直売所" autocomplete="off" style="flex:1;min-width:0"><button class="btn" data-act="newarea">作って移す</button></div></div>
     <div class="btns">${fixed.length ? '<button class="btn" data-act="resetarea">弥生のとおりに戻す</button>' : ''}<button class="btn" data-act="${o.back ? 'backdeliv' : 'close'}">やめる</button></div>
   </div></div>`;
+}
+const memoOf = c => c.code in SET.memoFix ? SET.memoFix[c.code] : (c.memo || '');
+function memoHTML(o) {
+  const c = custByCode(o.code), fixed = c.code in SET.memoFix;
+  return `<div class="overlay" data-act="close"><div class="sheet" role="dialog" aria-modal="true" aria-label="メモを直す">
+    <h2>メモを直す（全端末共通）</h2>
+    <div><b>${esc(c.name)}</b></div>
+    <div class="field"><label for="mm"><b>店の画面に出すメモ</b>（空にして保存すると、出なくなります）</label><textarea id="mm" rows="4" style="width:100%;box-sizing:border-box;font:inherit;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:inherit">${esc(memoOf(c))}</textarea></div>
+    ${c.local ? '' : `<div class="small">弥生販売のメモは変わりません。弥生を読み込み直しても、ここで直した内容が残ります。${fixed && c.memo ? '<br>弥生のメモ：' + esc(c.memo) : ''}</div>`}
+    <div class="btns">${fixed ? '<button class="btn" data-act="resetmemo">弥生のとおりに戻す</button>' : ''}<button class="btn" data-act="clearmemo">メモを消す</button><button class="btn" data-act="close">やめる</button><button class="btn pri" data-act="savememo">保存</button></div>
+  </div></div>`;
+}
+function setMemo(code, v) {   // v が null なら弥生のとおりに戻す
+  const l = LOCAL.find(x => x.code === code), c = custByCode(code);
+  if (l) { l.memo = v || ''; store.set('nh.custLocal', LOCAL); }
+  else { if (v === null || v === (c.memo || '')) delete SET.memoFix[code]; else SET.memoFix[code] = v; store.set('nh.settings', SET); }
+  UI.overlay = null; render();
 }
 function delivHTML(o) {
   const am = o.mode === 'area';
