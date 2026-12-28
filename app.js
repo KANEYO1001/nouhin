@@ -67,7 +67,7 @@ function parseCustomers(rows) {
     if (!code || !name) continue;
     out.push({
       code, name, kana: str(r[c('フリガナ')]), short: str(r[c('略称')]),
-      addr: [str(r[c('住所１')]), str(r[c('住所２')])].filter(Boolean).join(' '),
+      zip: str(r[c('郵便番号')]), addr: [str(r[c('住所１')]), str(r[c('住所２')])].filter(Boolean).join(' '),
       tel: str(r[c('TEL')]), deal: str(r[c('取引区分')]), tier: str(r[c('単価種類')]),
       rate: num(r[c('掛率')]) || 100, area: cA >= 0 ? str(r[cA + 1]) : '',
       memo: str(r[c('メモ欄')]), amtRound: str(r[c('金額端数処理')]), taxRound: str(r[c('税端数処理')]),
@@ -332,31 +332,28 @@ function renderDetail() {
       }).join('') : '') + `</div>`;
   }
   const usual = usualCodes(c);
-  const mode = UI.mode || (usual.size ? 'usual' : 'main');
   h += `<div class="tools">
-    <div class="seg" role="group" aria-label="表示する商品">
-      <button data-act="filter" data-v="usual" aria-pressed="${mode === 'usual'}">この店の商品（${usual.size}）</button>
-      <button data-act="filter" data-v="main" aria-pressed="${mode === 'main'}">よく使う商品</button>
-      <button data-act="filter" data-v="all" aria-pressed="${mode === 'all'}">すべての商品</button>
+    <div class="seg" style="align-items:center">
+      <b style="font-size:17px;margin-right:6px">この店の商品（${usual.size}）</b>
       <button data-act="pickcust">この店の商品を選ぶ</button>
     </div>
     <button class="tgl" data-act="jodai" aria-pressed="${d.jodai}">上代（小売）も計算 ${d.jodai ? 'ON' : 'OFF'}</button>
   </div>`;
   const prods = DB.products.filter(p => p.show).map(p => ({ p, pr: priceFor(c, p), g: groupOf(p) }))
-    .filter(x => (mode === 'all') || (mode === 'usual' ? usual.has(x.p.code) : (x.pr && !isHidden(x.p.code))) || d.qty[x.p.code])
+    .filter(x => usual.has(x.p.code) || d.qty[x.p.code])
     .sort((a, b) => a.g[0] - b.g[0] || Number(a.p.code) - Number(b.p.code));
   let rows = '', cat = null;
   for (const x of prods) {
     if (x.g[1] !== cat) { cat = x.g[1]; rows += `<div class="pcat">${esc(cat)}</div>`; }
     const q = d.qty[x.p.code] || '';
     rows += `<div class="prow ${q ? 'has' : ''}" data-p="${esc(x.p.code)}">
-      <div class="pn"><span class="k">${esc(x.p.name)}</span><span class="s">${esc(x.p.code)}${x.p.unit ? '・' + esc(x.p.unit) : ''}${x.p.irisu ? '・入数' + x.p.irisu : ''}</span>${mode === 'usual' ? `<button class="mini" data-act="rmcust">この店から外す</button>` : (usual.has(x.p.code) ? `<span class="mini on">この店の商品</span>` : `<button class="mini" data-act="addcust">＋この店に追加</button>`)}</div>
+      <div class="pn"><span class="k">${esc(x.p.name)}</span><span class="s">${esc(x.p.code)}${x.p.unit ? '・' + esc(x.p.unit) : ''}${x.p.irisu ? '・入数' + x.p.irisu : ''}</span>${usual.has(x.p.code) ? `<button class="mini" data-act="rmcust">この店から外す</button>` : `<button class="mini" data-act="addcust">＋この店に追加</button>`}</div>
       <button class="pp" data-act="editprice" aria-label="${esc(x.p.name)} の価格を変更">${x.pr ? `<span class="v">${x.pr.temp ? '<span class="ind tmp">仮</span>' : (x.pr.indiv ? '<span class="ind">個別</span>' : '')}${yen(x.pr.v)}</span>` : '<span class="v na">価格なし</span>'}
         ${d.jodai ? `<span class="j">上代 ${x.p.p[0] ? yen(x.p.p[0]) : '－'}</span>` : ''}</button>
       <div class="step"><button data-act="dec" aria-label="1つ減らす">−</button><input type="number" inputmode="numeric" min="0" value="${q}" placeholder="0" aria-label="${esc(x.p.name)} の数量" data-act="qty"><button class="plus" data-act="inc" aria-label="1つ増やす">＋</button></div>
     </div>`;
   }
-  h += `<div class="plist">${rows || '<div class="empty">表示する商品がありません。「すべての商品」を押してください。</div>'}</div>
+  h += `<div class="plist">${rows || '<div class="empty">この店の商品がまだ決まっていません。上の「この店の商品を選ぶ」を押して、納品する商品にチェックを入れてください。</div>'}</div>
     <div class="custacts">${c.local ? '<button class="btn" data-act="editcustomer">得意先の情報を直す</button>' : ''}<button class="btn dan" data-act="rmcustomer">${c.local ? 'この得意先を削除' : '閉業などで一覧から外す'}</button></div>
     <p class="small">価格の数字を押すと、その店の仮の価格に変えられます。価格はすべて税抜。弥生販売の単価種類${c.rate !== 100 ? '・掛率' : ''}と個別価格表から計算しています。</p></div>`;
   const s = buildSlip(c, d);
@@ -388,16 +385,20 @@ function overlayHTML() {
       <h2>${esc(c.name)} 様　納品内容</h2>
       <div class="small">${new Date().toLocaleDateString('ja-JP')}　${esc(TIER_LABEL[tierIdx(c)])}${c.rate !== 100 ? '・掛率' + c.rate + '%' : ''}　${esc(c.deal)}</div>
       ${slipTableHTML(s)}${conf}
-      <div class="btns"><button class="btn dan" data-act="clear">数量をクリア</button><button class="btn" data-act="close">閉じる</button><button class="btn pri" data-act="save">納品記録に保存</button></div>
+      <div class="btns"><button class="btn dan" data-act="clear">数量をクリア</button><button class="btn" data-act="close">閉じる</button><button class="btn" data-act="save">納品記録に保存</button><button class="btn pri" data-act="printslip">保存して伝票を印刷</button></div>
+      <div class="small">「保存して伝票を印刷」を押すと、伝票番号を付けて納品記録に保存し、印刷の画面を開きます。</div>
     </div></div>`;
   }
+  if (o.type === 'sync') return SYNC.overlay();
+  if (o.type === 'print') return printOverlayHTML(o);
+  if (o.type === 'company') return companyOverlayHTML();
   if (o.type === 'rec') {
     const r = SLIPS.find(x => x.id === o.id); if (!r) return '';
     const conf = UI.confirm === 'del' ? `<div class="confirm">この記録を削除しますか？<span class="btns"><button class="btn" data-act="cancelc">やめる</button><button class="btn dan" data-act="dodel">削除する</button></span></div>` : '';
     return `<div class="overlay" data-act="close"><div class="sheet" role="dialog" aria-modal="true" aria-label="納品記録">
-      <h2>${esc(r.custName)} 様</h2><div class="small">${new Date(r.at).toLocaleString('ja-JP')}　得意先コード ${esc(r.custCode)}</div>
+      <h2>${esc(r.custName)} 様</h2><div class="small">${new Date(r.at).toLocaleString('ja-JP')}　得意先コード ${esc(r.custCode)}${r.no ? '　伝票 No. ' + esc(r.no) + (r.printed ? '（印刷 ' + r.printed + '回）' : '') : ''}</div>
       ${slipTableHTML(r.slip)}${conf}
-      <div class="btns"><button class="btn dan" data-act="del">削除</button><button class="btn" data-act="close">閉じる</button></div>
+      <div class="btns"><button class="btn dan" data-act="del">削除</button><button class="btn" data-act="close">閉じる</button><button class="btn pri" data-act="printrec">伝票を印刷</button></div>
     </div></div>`;
   }
   if (o.type === 'pick') {
@@ -411,8 +412,8 @@ function overlayHTML() {
     const n = prods.filter(x => o.checked.has(x.p.code)).length;
     const oc = o.cust ? custByCode(o.cust) : null;
     return `<div class="overlay" data-act="close"><div class="sheet" role="dialog" aria-modal="true" aria-label="商品を選ぶ">
-      <h2>${oc ? esc(oc.name) + ' の商品を選ぶ' : 'よく使う商品を選ぶ（全店共通）'}</h2>
-      <div class="small">${oc ? 'チェックした商品だけが「この店の商品」に出ます。この店にだけ反映されます。' : 'チェックを外した商品は「よく使う商品」に出なくなります。どの得意先でも共通の設定です。'}「すべての商品」を押せば、いつでも全部表示できます。</div>
+      <h2>${esc(oc ? oc.name : '')} の商品を選ぶ</h2>
+      <div class="small">チェックした商品だけが「この店の商品」に出ます。この店にだけ反映されます。</div>
       <div class="btns" style="justify-content:flex-start"><button class="btn" data-act="pickall">すべてチェック</button><button class="btn" data-act="picknone">すべて外す</button><span class="small" style="align-self:center">表示 ${n} / ${prods.length} 商品</span></div>
       <div class="plist">${rows}</div>
       <div class="btns stick"><button class="btn" data-act="close">やめる</button><button class="btn pri" data-act="savepick">保存</button></div>
@@ -426,7 +427,7 @@ function overlayHTML() {
       <div class="stat"><div><span class="small">弥生販売の価格${y && y.indiv ? '（個別）' : ''}</span><b>${y ? yen(y.v) + '円' : 'なし'}</b></div>${t ? `<div><span class="small">今の仮の価格</span><b>${yen(t.price)}円</b></div>` : ''}</div>
       ${UI.msg ? `<div class="msg err">${esc(UI.msg.text)}</div>` : ''}
       <div class="field"><label for="tp"><b>新しい価格（税抜・円）</b></label><input id="tp" type="number" inputmode="numeric" min="0" step="1" value="${t ? t.price : (y ? y.v : '')}"></div>
-      <div class="small">この店のこの商品だけ、この価格で計算します。このタブレットにだけ保存されます。会社で弥生販売も直して読み込み直すと、仮の価格は自動で消えます。</div>
+      <div class="small">この店のこの商品だけ、この価格で計算します。弥生販売の価格は変わりません。会社で弥生販売も直して読み込み直すと、仮の価格は自動で消えます。</div>
       <div class="btns">${t ? '<button class="btn dan" data-act="deltemp">仮の価格を消す</button>' : ''}<button class="btn" data-act="close">やめる</button><button class="btn pri" data-act="savetemp">保存</button></div>
     </div></div>`;
   }
@@ -437,7 +438,7 @@ function overlayHTML() {
     return `<div class="overlay" data-act="close"><div class="sheet" role="dialog" aria-modal="true" aria-label="得意先">
       <h2>${o.code ? '得意先の情報を直す' : '得意先を追加'}</h2>
       ${UI.msg ? `<div class="msg err">${esc(UI.msg.text)}</div>` : ''}
-      <div class="small">このタブレットにだけ追加されます。あとで弥生販売にも登録してください。名前に「${esc((SET.chains || []).join('」「'))}」が入っていると、その店のタブに入ります。</div>
+      <div class="small">弥生販売には入りません。あとで弥生販売にも登録してください。名前に「${esc((SET.chains || []).join('」「'))}」が入っていると、その店のタブに入ります。</div>
       <div class="form2">
         <div class="field"><label for="cf_name"><b>名称（必須）</b></label><input id="cf_name" value="${esc(c.name)}"></div>
         <div class="field"><label for="cf_kana">ふりがな</label><input id="cf_kana" value="${esc(c.kana)}"></div>
@@ -456,7 +457,7 @@ function overlayHTML() {
     const list = SET.removed.map(k => custByCode(k) || { code: k, name: '得意先コード ' + k });
     return `<div class="overlay" data-act="close"><div class="sheet" role="dialog" aria-modal="true" aria-label="外した得意先">
       <h2>一覧から外した得意先</h2>
-      <div class="small">このタブレットで外した得意先です。「戻す」を押すと一覧に戻ります。弥生販売で「参照表示」を「表示しない」にしておくと、どのタブレットでも出なくなります。</div>
+      <div class="small">一覧から外した得意先です。「戻す」を押すと一覧に戻ります。弥生販売で「参照表示」を「表示しない」にしておくと、どのタブレットでも出なくなります。</div>
       <div class="plist">${list.map(c => `<div class="prow"><div class="pn"><span class="k">${esc(c.name)}</span><span class="s">${esc(c.code)}</span></div><span></span><button class="btn" data-act="restorecust" data-code="${esc(c.code)}">戻す</button></div>`).join('') || '<div class="empty">ありません。</div>'}</div>
       <div class="btns"><button class="btn" data-act="close">閉じる</button></div>
     </div></div>`;
@@ -475,7 +476,7 @@ function overlayHTML() {
       ${UI.confirm === 'cleartemp' ? '<div class="confirm">仮の価格をすべて消しますか？弥生販売の価格に戻ります。<span class="btns"><button class="btn" data-act="cancelc">やめる</button><button class="btn dan" data-act="docleartemp">消す</button></span></div>' : ''}
       <div class="field"><label for="kw"><b>上代（小売）も計算する得意先</b>（名前に含まれる言葉。読点で区切る）</label>
         <input id="kw" value="${esc((SET.jodaiKeywords || []).join('、'))}"></div>
-      <div class="btns"><button class="btn" data-act="pickprods">よく使う商品を選ぶ</button><button class="btn" data-act="close">閉じる</button><button class="btn pri" data-act="savekw">設定を保存</button></div>
+      <div class="btns"><button class="btn" data-act="company">伝票の会社情報</button><button class="btn" data-act="close">閉じる</button><button class="btn pri" data-act="savekw">設定を保存</button></div>
     </div></div>`;
   }
   return '';
@@ -504,7 +505,7 @@ function recordsHTML() {
   for (const r of list) {
     const d = new Date(r.at).toLocaleDateString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' });
     if (d !== day) { day = d; h += `<h2 style="font-size:15px;color:var(--muted);margin:8px 0 0">${esc(d)}</h2>`; }
-    h += `<button class="rec" data-rec="${esc(r.id)}"><span><b>${esc(r.custName)}</b><br><span class="small">${new Date(r.at).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}・${r.slip.lines.length}品 ${r.slip.count}点${r.slip.jodai ? '・上代 ' + yen(r.slip.jsub) + '円' : ''}</span></span><span class="amt">${yen(r.slip.sub)}円</span></button>`;
+    h += `<button class="rec" data-rec="${esc(r.id)}"><span><b>${esc(r.custName)}</b><br><span class="small">${new Date(r.at).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}${r.no ? '・No.' + esc(r.no) : ''}・${r.slip.lines.length}品 ${r.slip.count}点${r.slip.jodai ? '・上代 ' + yen(r.slip.jsub) + '円' : ''}</span></span><span class="amt">${yen(r.slip.sub)}円</span></button>`;
   }
   if (!list.length) h += '<p class="empty">まだ記録はありません。</p>';
   return h + '</div>';
@@ -512,7 +513,7 @@ function recordsHTML() {
 
 function render() {
   renderChips(); renderList(); renderDetail();
-  $('#ov').innerHTML = overlayHTML();
+  $('#ov').innerHTML = overlayHTML(); if (typeof fitPreview === 'function') fitPreview();
   $('#recBtn').setAttribute('aria-pressed', UI.view === 'rec');
   $('#qclr').hidden = !UI.q;
 }
@@ -538,8 +539,6 @@ $('#detail').addEventListener('click', e => {
   if (t.dataset.rec) { UI.overlay = { type: 'rec', id: t.dataset.rec }; UI.confirm = null; render(); return; }
   const a = t.dataset.act; const row = t.closest('.prow');
   if (a === 'back') { document.body.classList.remove('show-detail'); if (UI.view === 'rec') UI.view = 'cust'; render(); }
-  else if (a === 'filter') { UI.mode = t.dataset.v; renderDetail(); }
-  else if (a === 'pickprods') { openPick(); }
   else if (a === 'jodai') { const c = custByCode(UI.sel); const d = draftOf(c); d.jodai = !d.jodai; saveDraft(); renderDetail(); }
   else if (a === 'inc' || a === 'dec') { const c = custByCode(UI.sel); const cur = draftOf(c).qty[row.dataset.p] || 0; setQty(row.dataset.p, cur + (a === 'inc' ? 1 : -1)); }
   else if (a === 'rmcust' || a === 'addcust') {
@@ -566,18 +565,29 @@ $('#ov').addEventListener('click', async e => {
   const t = e.target.closest('[data-act]'); if (!t) return;
   const a = t.dataset.act;
   if (a === 'close' && t !== e.target) return; // backdrop only when clicked directly
+  if (a.startsWith('sync-')) { SYNC.action(a); return; }
   if (a === 'close') { UI.overlay = null; UI.confirm = null; UI.msg = null; render(); }
   else if (a === 'clear') { UI.confirm = 'clear'; $('#ov').innerHTML = overlayHTML(); }
   else if (a === 'cancelc') { UI.confirm = null; $('#ov').innerHTML = overlayHTML(); }
   else if (a === 'doclear') { const c = custByCode(UI.sel); draftOf(c).qty = {}; saveDraft(); UI.overlay = null; UI.confirm = null; render(); }
   else if (a === 'save') {
     const c = custByCode(UI.sel); const d = draftOf(c); const slip = buildSlip(c, d);
-    SLIPS.push({ id: Date.now().toString(36), at: new Date().toISOString(), custCode: c.code, custName: c.name, slip });
+    SLIPS.push(recordFromDraft(c, slip));
     store.set('nh.slips', SLIPS); d.qty = {}; saveDraft(); UI.overlay = null; render();
   }
+  else if (a === 'printslip') {
+    const c = custByCode(UI.sel); const d = draftOf(c); const r = recordFromDraft(c, buildSlip(c, d));
+    SLIPS.push(r); ensureNo(r); d.qty = {}; saveDraft();
+    UI.overlay = { type: 'print', id: r.id }; UI.confirm = null; render();
+  }
+  else if (a === 'printrec') { const r = SLIPS.find(x => x.id === UI.overlay.id); if (!r) return; ensureNo(r); UI.overlay = { type: 'print', id: r.id }; UI.confirm = null; render(); }
+  else if (a === 'third') { UI.overlay.third = t.dataset.v; $('#ov').innerHTML = overlayHTML(); fitPreview(); }
+  else if (a === 'doprint') { const o = UI.overlay; const r = SLIPS.find(x => x.id === o.id); if (r) printRecord(r, o.third || r.third || defaultThird(r)); }
+  else if (a === 'company') { UI.overlay = { type: 'company' }; UI.msg = null; UI.confirm = null; render(); }
+  else if (a === 'saveco') { readCompanyForm(); UI.msg = saveCompany() ? { text: '保存しました。' } : { err: true, text: '保存できませんでした。' }; $('#ov').innerHTML = overlayHTML(); }
+  else if (a === 'delseal') { readCompanyForm(); CO.seal = ''; saveCompany(); UI.msg = { text: '角印を外しました。' }; $('#ov').innerHTML = overlayHTML(); }
   else if (a === 'del') { UI.confirm = 'del'; $('#ov').innerHTML = overlayHTML(); }
   else if (a === 'dodel') { SLIPS = SLIPS.filter(x => x.id !== UI.overlay.id); store.set('nh.slips', SLIPS); UI.overlay = null; UI.confirm = null; render(); }
-  else if (a === 'pickprods') { openPick(); }
   else if (a === 'togp') { const h = UI.overlay.checked, k = t.dataset.code; h.has(k) ? h.delete(k) : h.add(k); const sc = $('#ov .overlay').scrollTop; $('#ov').innerHTML = overlayHTML(); $('#ov .overlay').scrollTop = sc; }
   else if (a === 'pickall') { DB.products.forEach(p => UI.overlay.checked.add(p.code)); $('#ov').innerHTML = overlayHTML(); }
   else if (a === 'picknone') { UI.overlay.checked.clear(); $('#ov').innerHTML = overlayHTML(); }
@@ -629,6 +639,13 @@ $('#ov').addEventListener('click', async e => {
   }
 });
 $('#ov').addEventListener('change', async e => {
+  if (e.target.id === 'sealfile' && e.target.files.length) {
+    const f = e.target.files[0]; readCompanyForm();
+    const url = await new Promise((ok, ng) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = ng; fr.readAsDataURL(f); });
+    CO.seal = url; UI.msg = saveCompany() ? { text: '角印を読み込みました。' } : { err: true, text: '画像が大きすぎて保存できませんでした。' };
+    if (UI.msg.err) CO.seal = '';
+    $('#ov').innerHTML = overlayHTML(); return;
+  }
   if (e.target.id !== 'files' || !e.target.files.length) return;
   try {
     const f = await importFiles([...e.target.files]);
