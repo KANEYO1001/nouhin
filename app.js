@@ -248,6 +248,26 @@ function areas() {
   const ord = areaOrd;
   return [...set].sort((a, b) => ord(a) - ord(b) || a.localeCompare(b, 'ja'));
 }
+// よく使う順：この90日に、店を開いた日（この端末）と納品記録のある日（全端末）の日数で数える。
+// 使っている最中に並びが動かないよう、数え直すのは開き直したときと日付が変わったときだけ
+const dayOf = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+let USE = store.get('nh.use', {}), RANK = { day: '', n: {} };
+function useCount(code) {
+  const today = dayOf(Date.now());
+  if (RANK.day !== today) {
+    const from = dayOf(Date.now() - 90 * 864e5), m = {};
+    const add = (k, d) => { if (d >= from) (m[k] = m[k] || new Set()).add(d); };
+    for (const k in USE) USE[k].forEach(d => add(k, d));
+    SLIPS.forEach(r => add(r.custCode, dayOf(r.at)));
+    RANK = { day: today, n: {} }; for (const k in m) RANK.n[k] = m[k].size;
+  }
+  return RANK.n[code] || 0;
+}
+function noteUse(code) {
+  const today = dayOf(Date.now()), a = USE[code] || []; if (a.includes(today)) return;
+  const from = dayOf(Date.now() - 90 * 864e5);
+  USE[code] = a.filter(d => d >= from).concat(today); store.set('nh.use', USE);
+}
 function renderChips() {
   const as = areas(); if (!as.includes(UI.area)) UI.area = as[0] || 'すべて';
   const q = norm(UI.q);   // 検索中は地域に関係なく全部から探すので、どのタブも選んでいない表示にする
@@ -259,7 +279,7 @@ function renderList() {
   let rows = (q ? activeCustomers() : listCustomers()).filter(c => (q || areaOf(c) === UI.area) &&
     (!q || norm(c.name).includes(q) || norm(c.kana).includes(q) || norm(c.short).includes(q) || c.code.includes(q)));
   const ord = areaOrd;
-  rows.sort((a, b) => ord(areaOf(a)) - ord(areaOf(b)) || areaOf(a).localeCompare(areaOf(b), 'ja') || norm(a.kana || a.name).localeCompare(norm(b.kana || b.name), 'ja'));
+  rows.sort((a, b) => ord(areaOf(a)) - ord(areaOf(b)) || areaOf(a).localeCompare(areaOf(b), 'ja') || useCount(b.code) - useCount(a.code) || norm(a.kana || a.name).localeCompare(norm(b.kana || b.name), 'ja'));
   let html = `<div class="listhead"><button class="btn" data-act="pickdeliv">配達先を選ぶ</button><button class="btn" data-act="bulkarea">地域を直す</button></div>`, cur = null;
   const head = html;
   for (const c of rows) {
@@ -562,7 +582,7 @@ $('#list').addEventListener('click', e => {
   if (f && f.dataset.act === 'bulkarea') { if (!DB) return; UI.overlay = { type: 'deliv', mode: 'area', checked: new Set(), area: UI.area, q: '' }; UI.confirm = null; render(); paintDeliv(); return; }
   if (f && f.dataset.act === 'showremoved') { UI.overlay = { type: 'removed' }; UI.confirm = null; render(); return; }
   const b = e.target.closest('.row'); if (!b) return; UI.confirm = null;
-  UI.sel = b.dataset.c; UI.view = 'cust'; UI.mode = null;
+  UI.sel = b.dataset.c; UI.view = 'cust'; UI.mode = null; noteUse(UI.sel);
   document.body.classList.add('show-detail'); render(); $('#detail').scrollTop = 0;
 });
 $('#detail').addEventListener('click', e => {
