@@ -237,7 +237,7 @@ function buildSlip(c, d) {
 function activeCustomers() { return allCustomers().filter(c => c.show && !isRemoved(c)); }
 // 配達先を選んであれば、ふだんの一覧には配達先だけを出す（検索はいつも全部から探す）
 const isDeliv = c => !!c.local || SET.deliv.includes(c.code);
-const delivOnly = () => SET.deliv.length > 0 && !UI.all;
+const delivOnly = () => SET.deliv.length > 0;
 function listCustomers() { const a = activeCustomers(); if (!delivOnly()) return a; const s = new Set(SET.deliv); return a.filter(c => c.local || s.has(c.code)); }
 function chainOf(c) { return (SET.chains || []).find(k => k && norm(c.name).includes(norm(k))) || null; }
 // 一覧のタブ：Aコープ・ロッキーなどのチェーン店は地域とは別のタブ、それ以外は地域（在所）
@@ -246,25 +246,25 @@ function areaOrd(a) { const ci = (SET.chains || []).indexOf(a); if (ci >= 0) ret
 function areas() {
   const set = new Set(listCustomers().map(areaOf));
   const ord = areaOrd;
-  return ['すべて', ...[...set].sort((a, b) => ord(a) - ord(b) || a.localeCompare(b, 'ja'))];
+  return [...set].sort((a, b) => ord(a) - ord(b) || a.localeCompare(b, 'ja'));
 }
 function renderChips() {
-  const as = areas(); if (!as.includes(UI.area)) UI.area = 'すべて';
-  $('#chips').innerHTML = as.map(a => `<button class="chip ${(SET.chains || []).includes(a) ? 'chain' : ''}" data-a="${esc(a)}" aria-pressed="${a === UI.area}">${esc(a)}</button>`).join('');
+  const as = areas(); if (!as.includes(UI.area)) UI.area = as[0] || 'すべて';
+  const q = norm(UI.q);   // 検索中は地域に関係なく全部から探すので、どのタブも選んでいない表示にする
+  $('#chips').innerHTML = as.map(a => `<button class="chip ${(SET.chains || []).includes(a) ? 'chain' : ''}" data-a="${esc(a)}" aria-pressed="${!q && a === UI.area}">${esc(a)}</button>`).join('');
 }
 function renderList() {
   if (!DB) { $('#list').innerHTML = '<div class="empty">データがまだありません。「データ更新」から読み込んでください。</div>'; return; }
   const q = norm(UI.q);
-  let rows = (q ? activeCustomers() : listCustomers()).filter(c => (UI.area === 'すべて' || areaOf(c) === UI.area) &&
+  let rows = (q ? activeCustomers() : listCustomers()).filter(c => (q || areaOf(c) === UI.area) &&
     (!q || norm(c.name).includes(q) || norm(c.kana).includes(q) || norm(c.short).includes(q) || c.code.includes(q)));
   const ord = areaOrd;
   rows.sort((a, b) => ord(areaOf(a)) - ord(areaOf(b)) || areaOf(a).localeCompare(areaOf(b), 'ja') || norm(a.kana || a.name).localeCompare(norm(b.kana || b.name), 'ja'));
-  const na = activeCustomers().length, nd = activeCustomers().filter(isDeliv).length;
-  let html = `<div class="listhead">${SET.deliv.length ? `<div class="seg"><button data-act="onlydeliv" aria-pressed="${!UI.all}">配達先（${nd}）</button><button data-act="showall" aria-pressed="${!!UI.all}">全部（${na}）</button></div>` : ''}<button class="btn" data-act="pickdeliv">配達先を選ぶ</button><button class="btn" data-act="bulkarea">地域を直す</button></div>`, cur = null;
+  let html = `<div class="listhead"><button class="btn" data-act="pickdeliv">配達先を選ぶ</button><button class="btn" data-act="bulkarea">地域を直す</button></div>`, cur = null;
   const head = html;
   for (const c of rows) {
     const a = areaOf(c);
-    if (a !== cur) { cur = a; html += `<div class="grp">${esc(a)}</div>`; }
+    if (q && a !== cur) { cur = a; html += `<div class="grp">${esc(a)}</div>`; }
     const ti = tierIdx(c);
     const hasInd = DB.indiv[c.code] && Object.keys(DB.indiv[c.code]).length;
     const dr = DRAFT[c.code] && Object.keys(DRAFT[c.code].qty).length;
@@ -278,7 +278,7 @@ function renderList() {
       ${hasInd ? '<span class="tag gold">個別</span>' : ''}
       <span class="tag ${ti === 1 && c.rate === 100 ? '' : 'acc'}">${esc(['上代', '単価1', '単価2', '単価3', '単価4'][ti])}${c.rate !== 100 ? ' ' + c.rate + '%' : ''}</span></button>`;
   }
-  $('#list').innerHTML = (html !== head ? html : head + `<div class="empty">当てはまる得意先がありません。地域を「すべて」にすると見つかる場合があります。</div>`) +
+  $('#list').innerHTML = (html !== head ? html : head + `<div class="empty">当てはまる得意先がありません。</div>`) +
     `<div class="listfoot"><button class="btn" data-act="addcust">＋ 得意先を追加</button>${SET.removed.length ? `<button class="btn" data-act="showremoved">外した得意先（${SET.removed.length}）</button>` : ''}</div>`;
 }
 
@@ -554,13 +554,12 @@ function setQty(code, v) {
   if (v) d.qty[code] = v; else delete d.qty[code];
   saveDraft(); renderDetail(); renderList();
 }
-$('#chips').addEventListener('click', e => { const b = e.target.closest('.chip'); if (!b) return; UI.area = b.dataset.a; store.set('nh.area', UI.area); renderChips(); renderList(); });
+$('#chips').addEventListener('click', e => { const b = e.target.closest('.chip'); if (!b) return; UI.area = b.dataset.a; store.set('nh.area', UI.area); UI.q = ''; $('#q').value = ''; $('#qclr').hidden = true; renderChips(); renderList(); $('#list').scrollTop = 0; });
 $('#list').addEventListener('click', e => {
   const f = e.target.closest('[data-act]');
   if (f && f.dataset.act === 'addcust') { openCustForm(null); return; }
   if (f && f.dataset.act === 'pickdeliv') { openDeliv(); return; }
   if (f && f.dataset.act === 'bulkarea') { if (!DB) return; UI.overlay = { type: 'deliv', mode: 'area', checked: new Set(), area: UI.area, q: '' }; UI.confirm = null; render(); paintDeliv(); return; }
-  if (f && (f.dataset.act === 'onlydeliv' || f.dataset.act === 'showall')) { UI.all = f.dataset.act === 'showall'; renderChips(); renderList(); $('#list').scrollTop = 0; return; }
   if (f && f.dataset.act === 'showremoved') { UI.overlay = { type: 'removed' }; UI.confirm = null; render(); return; }
   const b = e.target.closest('.row'); if (!b) return; UI.confirm = null;
   UI.sel = b.dataset.c; UI.view = 'cust'; UI.mode = null;
@@ -633,7 +632,7 @@ $('#ov').addEventListener('click', async e => {
   else if (a === 'togd') { const h = UI.overlay.checked, k = t.dataset.code; h.has(k) ? h.delete(k) : h.add(k); paintDeliv(); }
   else if (a === 'darea') { UI.overlay.area = t.dataset.a; paintDeliv(); }
   else if (a === 'dall' || a === 'dnone') { document.querySelectorAll('#ov .pick').forEach(b => { if (!b.hidden) a === 'dall' ? UI.overlay.checked.add(b.dataset.code) : UI.overlay.checked.delete(b.dataset.code); }); paintDeliv(); }
-  else if (a === 'savedeliv') { SET.deliv = [...UI.overlay.checked]; store.set('nh.settings', SET); UI.all = false; UI.area = 'すべて'; UI.overlay = null; render(); $('#list').scrollTop = 0; }
+  else if (a === 'savedeliv') { SET.deliv = [...UI.overlay.checked]; store.set('nh.settings', SET); UI.area = 'すべて'; UI.overlay = null; render(); $('#list').scrollTop = 0; }
   else if (a === 'endsale') { UI.overlay = { type: 'endsale', checked: new Set(SET.hidden), back: UI.overlay }; render(); $('#ov .overlay').scrollTop = 0; }
   else if (a === 'backend') { UI.overlay = UI.overlay.back; render(); }
   else if (a === 'saveend') { SET.hidden = [...UI.overlay.checked]; store.set('nh.settings', SET); UI.overlay = UI.overlay.back; render(); }
@@ -757,7 +756,7 @@ function delivHTML(o) {
   return `<div class="overlay" data-act="close"><div class="sheet" role="dialog" aria-modal="true" aria-label="${am ? '地域を直す' : '配達先を選ぶ'}">
     <h2>${am ? '地域をまとめて直す' : '配達先を選ぶ（全端末共通）'}</h2>
     ${o.done ? `<div class="msg">${esc(o.done)}</div>` : ''}
-    <div class="small">${am ? '直したい得意先にチェックを入れて、下の「移す先を選ぶ」を押してください。' : 'チェックした得意先だけが、ふだんの一覧に出ます。ほかの得意先も消えません。検索するか「全部」を押すと出ます。弥生販売のデータは変わりません。'}</div>
+    <div class="small">${am ? '直したい得意先にチェックを入れて、下の「移す先を選ぶ」を押してください。' : 'チェックした得意先だけが、ふだんの一覧に出ます。ほかの得意先も消えません。名前で検索すると出ます。弥生販売のデータは変わりません。'}</div>
     ${o.first ? '<div class="small"><b>納品記録・店の商品・仮の価格・個別価格のある得意先に、先にチェックを入れてあります。</b></div>' : ''}
     <div class="field"><input id="dq" type="search" placeholder="得意先名・ふりがな・コードでしぼる" autocomplete="off" value="${esc(o.q)}"></div>
     <div class="seg dseg">${as.map(a => `<button data-act="darea" data-a="${esc(a)}">${esc(a)}</button>`).join('')}</div>
@@ -796,8 +795,8 @@ function openCustForm(code) { if (!DB) return; UI.overlay = { type: 'custform', 
 function openData() { UI.overlay = { type: 'data' }; UI.msg = null; render(); }
 $('#dataBtn').addEventListener('click', openData);
 $('#recBtn').addEventListener('click', () => { UI.view = UI.view === 'rec' ? 'cust' : 'rec'; if (UI.view === 'rec') document.body.classList.add('show-detail'); render(); $('#detail').scrollTop = 0; });
-$('#q').addEventListener('input', e => { UI.q = e.target.value; $('#qclr').hidden = !UI.q; renderList(); });
-$('#qclr').addEventListener('click', () => { UI.q = ''; $('#q').value = ''; $('#qclr').hidden = true; renderList(); $('#q').focus(); });
+$('#q').addEventListener('input', e => { UI.q = e.target.value; $('#qclr').hidden = !UI.q; renderChips(); renderList(); });
+$('#qclr').addEventListener('click', () => { UI.q = ''; $('#q').value = ''; $('#qclr').hidden = true; renderChips(); renderList(); $('#q').focus(); });
 
 render();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
