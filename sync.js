@@ -24,6 +24,9 @@ const SYNC = (() => {
     for (const c in TEMP) for (const p in TEMP[c]) put(`temp~${c}~${p}`, TEMP[c][p]);
     for (const c in SET.custProds) put(`cprod~${c}`, SET.custProds[c]);
     SET.removed.forEach(c => put(`removed~${c}`, 1));
+    SET.hidden.forEach(c => put(`hid~${c}`, 1));
+    SET.deliv.forEach(c => put(`deliv~${c}`, 1));
+    for (const c in SET.areaFix) put(`area~${c}`, SET.areaFix[c]);
     LOCAL.forEach(c => put(`cust~${c.code}`, c));
     SLIPS.forEach(r => put(`slip~${r.id}`, r));
     put('set~jodai', SET.jodaiKeywords || []);
@@ -37,6 +40,9 @@ const SYNC = (() => {
     if (k === 'temp') { if (v) (TEMP[a] = TEMP[a] || {})[b] = v; else if (TEMP[a]) { delete TEMP[a][b]; if (!Object.keys(TEMP[a]).length) delete TEMP[a]; } touched.add('nh.temp'); }
     else if (k === 'cprod') { if (v) SET.custProds[a] = v; else delete SET.custProds[a]; touched.add('nh.settings'); }
     else if (k === 'removed') { SET.removed = SET.removed.filter(x => x !== a); if (v) SET.removed.push(a); touched.add('nh.settings'); }
+    else if (k === 'hid') { SET.hidden = SET.hidden.filter(x => x !== a); if (v) SET.hidden.push(a); touched.add('nh.settings'); }
+    else if (k === 'deliv') { SET.deliv = SET.deliv.filter(x => x !== a); if (v) SET.deliv.push(a); touched.add('nh.settings'); }
+    else if (k === 'area') { if (v) SET.areaFix[a] = v; else delete SET.areaFix[a]; touched.add('nh.settings'); }
     else if (k === 'cust' || k === 'slip') {
       const arr = k === 'cust' ? LOCAL : SLIPS, key = k === 'cust' ? 'code' : 'id', i = arr.findIndex(x => x[key] === a);
       if (!v) { if (i >= 0) arr.splice(i, 1); }
@@ -57,6 +63,16 @@ const SYNC = (() => {
 
   /* ---- 端末での変更を「送信待ち」に入れる ---- */
   let shadow = flatten();
+  // v14で「終売商品」も同期するようにした。前の版ですでに同期を始めた端末では、最初に1回だけ、
+  // 初期設定と違う分を送り、全部を受け取り直す（日時を古くしておき、ほかの端末で直した分を優先する）
+  function hiddenDiff(at) {
+    const d = {}, def = new Set(DEFAULT_HIDDEN), cur = new Set(SET.hidden);
+    cur.forEach(c => { if (!def.has(c)) d[`hid~${c}`] = { v: '1', at }; }); def.forEach(c => { if (!cur.has(c)) d[`hid~${c}`] = { v: null, at }; });
+    return d;
+  }
+  if (!load().hidV) mut(s => { if (s.joined) { s.pending = Object.assign(hiddenDiff('2026-01-01T00:00:00.000Z'), s.pending); s.cursor = 0; } s.hidV = 1; });
+  // 同期する項目が増えた版では、1回だけ全部を受け取り直す（前の版が読み飛ばした項目を取りこぼさないため）
+  if ((load().sch || 0) < 16) mut(s => { s.cursor = 0; s.sch = 16; });
   function changed(k) {
     if (k === 'nh.data') { if (load().joined) mut(s => { s.pending.data = { at: now() }; }); flushSoon(); return; }
     const cur = flatten(), at = now(), diff = {};
@@ -71,7 +87,7 @@ const SYNC = (() => {
     if (e.key === 'nh.sync') { paint(); return; }
     if (!KEYS.includes(e.key) || !e.newValue) return;
     const v = JSON.parse(e.newValue);
-    if (e.key === 'nh.settings') SET = v; else if (e.key === 'nh.temp') TEMP = v; else if (e.key === 'nh.custLocal') LOCAL = v;
+    if (e.key === 'nh.settings') { SET = v; if (!Array.isArray(SET.deliv)) SET.deliv = []; if (!SET.areaFix) SET.areaFix = {}; } else if (e.key === 'nh.temp') TEMP = v; else if (e.key === 'nh.custLocal') LOCAL = v;
     else if (e.key === 'nh.slips') SLIPS = v; else if (e.key === 'nh.company') CO = v; else DB = v;
     shadow = flatten(); renderSoon();
   });
@@ -122,6 +138,7 @@ const SYNC = (() => {
     if (used.includes(CO.prefix) && (Number(CO.nextNo) || 1) <= 1) { CO.prefix = PREFIXES.find(p => !used.includes(p)) || CO.prefix; touched.add('nh.company'); }
     const ok = persist(touched);
     for (const id in shadow) if (!(id in remote) || id === `dev~${DEV}`) pend[id] = { v: shadow[id], at };
+    const hd = hiddenDiff(at); for (const id in hd) if (!(id in remote)) pend[id] = hd[id];
     if (!want && DB) pend.data = { at };
     if (!ok) return;
     mut(s => { s.joined = true; s.cursor = cur; s.pending = pend; s.want = want; s.devs = devs; });
@@ -229,7 +246,7 @@ const SYNC = (() => {
         <div>この端末の伝票番号の頭文字：<b>${esc(CO.prefix || 'なし')}</b></div>
         ${dup ? '<div class="msg err">ほかの端末と伝票番号の頭文字が同じです。「データ更新」→「伝票の会社情報」で、端末ごとに違う文字にしてください。</div>' : ''}` :
         '<div>カネヨのGoogleアカウントでログインしてください。最初の1回だけです。</div>'}
-      <div class="small">同期するもの：弥生のデータ、仮の価格、店ごとの商品、得意先の追加・外す、納品記録、会社情報。<br>端末ごとのもの：入力途中の数量、角印、伝票番号。</div>
+      <div class="small">同期するもの：弥生のデータ、仮の価格、店ごとの商品、得意先の追加・外す、納品記録、会社情報、終売商品、配達先、直した地域。<br>端末ごとのもの：入力途中の数量、角印、伝票番号。</div>
       <div class="btns">${user ? '<button class="btn" data-act="sync-logout">ログアウト</button>' : ''}<button class="btn" data-act="close">閉じる</button>
         ${user && !err ? '' : `<button class="btn pri" data-act="sync-login">${user ? '別のアカウントでログイン' : 'Googleでログイン'}</button>`}</div>
     </div></div>`;

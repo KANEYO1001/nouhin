@@ -13,6 +13,8 @@ let DB = store.get('nh.data', null);          // {customers, products, indiv, im
 let SET = store.get('nh.settings', { jodaiKeywords: ['Aコープ', 'ロッキー'] });
 if (!Array.isArray(SET.hidden)) SET.hidden = [];
 if (!SET.custProds || typeof SET.custProds !== 'object') SET.custProds = {};
+if (!Array.isArray(SET.deliv)) SET.deliv = [];                     // 配達先（空なら全部の得意先を一覧に出す）
+if (!SET.areaFix || typeof SET.areaFix !== 'object') SET.areaFix = {}; // 価格帳で直した地域（得意先コード→地域名）。弥生より優先
 if (!Array.isArray(SET.removed)) SET.removed = [];                 // タブレットで一覧から外した得意先（閉業など）
 if (!Array.isArray(SET.chains)) SET.chains = ['Aコープ', 'ロッキー']; // 地域とは別のタブにまとめるチェーン店
 // 初期設定で「よく使う商品」に出さない商品（2026-10-29 指定の商品台帳でグレーの商品）。1回だけ追加する。
@@ -233,14 +235,18 @@ function buildSlip(c, d) {
 
 /* ---------- 一覧 ---------- */
 function activeCustomers() { return allCustomers().filter(c => c.show && !isRemoved(c)); }
+// 配達先を選んであれば、ふだんの一覧には配達先だけを出す（検索はいつも全部から探す）
+const isDeliv = c => !!c.local || SET.deliv.includes(c.code);
+const delivOnly = () => SET.deliv.length > 0 && !UI.all;
+function listCustomers() { const a = activeCustomers(); if (!delivOnly()) return a; const s = new Set(SET.deliv); return a.filter(c => c.local || s.has(c.code)); }
 function chainOf(c) { return (SET.chains || []).find(k => k && norm(c.name).includes(norm(k))) || null; }
 // 一覧のタブ：Aコープ・ロッキーなどのチェーン店は地域とは別のタブ、それ以外は地域（在所）
-function areaOf(c) { return chainOf(c) || c.area || '未分類'; }
+function areaOf(c) { return SET.areaFix[c.code] || chainOf(c) || c.area || '未分類'; }
 function areaOrd(a) { const ci = (SET.chains || []).indexOf(a); if (ci >= 0) return -100 + ci; const i = AREA_ORDER.indexOf(a); return i < 0 ? (a === '未分類' ? 99 : 50) : i; }
 function areas() {
-  const set = new Set(activeCustomers().map(areaOf));
+  const set = new Set(listCustomers().map(areaOf));
   const ord = areaOrd;
-  return ['すべて', ...[...set].sort((a, b) => ord(a) - ord(b))];
+  return ['すべて', ...[...set].sort((a, b) => ord(a) - ord(b) || a.localeCompare(b, 'ja'))];
 }
 function renderChips() {
   const as = areas(); if (!as.includes(UI.area)) UI.area = 'すべて';
@@ -249,11 +255,13 @@ function renderChips() {
 function renderList() {
   if (!DB) { $('#list').innerHTML = '<div class="empty">データがまだありません。「データ更新」から読み込んでください。</div>'; return; }
   const q = norm(UI.q);
-  let rows = activeCustomers().filter(c => (UI.area === 'すべて' || areaOf(c) === UI.area) &&
+  let rows = (q ? activeCustomers() : listCustomers()).filter(c => (UI.area === 'すべて' || areaOf(c) === UI.area) &&
     (!q || norm(c.name).includes(q) || norm(c.kana).includes(q) || norm(c.short).includes(q) || c.code.includes(q)));
   const ord = areaOrd;
-  rows.sort((a, b) => ord(areaOf(a)) - ord(areaOf(b)) || norm(a.kana || a.name).localeCompare(norm(b.kana || b.name), 'ja'));
-  let html = '', cur = null;
+  rows.sort((a, b) => ord(areaOf(a)) - ord(areaOf(b)) || areaOf(a).localeCompare(areaOf(b), 'ja') || norm(a.kana || a.name).localeCompare(norm(b.kana || b.name), 'ja'));
+  const na = activeCustomers().length, nd = activeCustomers().filter(isDeliv).length;
+  let html = `<div class="listhead">${SET.deliv.length ? `<div class="seg"><button data-act="onlydeliv" aria-pressed="${!UI.all}">配達先（${nd}）</button><button data-act="showall" aria-pressed="${!!UI.all}">全部（${na}）</button></div>` : ''}<button class="btn" data-act="pickdeliv">配達先を選ぶ</button><button class="btn" data-act="bulkarea">地域を直す</button></div>`, cur = null;
+  const head = html;
   for (const c of rows) {
     const a = areaOf(c);
     if (a !== cur) { cur = a; html += `<div class="grp">${esc(a)}</div>`; }
@@ -261,15 +269,16 @@ function renderList() {
     const hasInd = DB.indiv[c.code] && Object.keys(DB.indiv[c.code]).length;
     const dr = DRAFT[c.code] && Object.keys(DRAFT[c.code].qty).length;
     html += `<button class="row" data-c="${esc(c.code)}" aria-current="${UI.view === 'cust' && UI.sel === c.code}">
-      <div class="grow"><div class="nm">${esc(c.name)}</div><div class="sub">${c.local ? '' : esc(c.code)}${chainOf(c) && c.area ? '　' + esc(c.area) : ''}${c.addr ? '　' + esc(c.addr.replace(/^石川県/, '')) : ''}</div></div>
+      <div class="grow"><div class="nm">${esc(c.name)}</div><div class="sub">${c.local ? '' : esc(c.code)}${chainOf(c) && c.area && !SET.areaFix[c.code] ? '　' + esc(c.area) : ''}${c.addr ? '　' + esc(c.addr.replace(/^石川県/, '')) : ''}</div></div>
       ${c.local ? '<span class="tag tmp">追加</span>' : ''}
+      ${q && SET.deliv.length && !isDeliv(c) ? '<span class="tag">配達先以外</span>' : ''}
       ${dr ? '<span class="tag draft">入力中</span>' : ''}
       ${c.deal.includes('現金') ? '<span class="tag cash">現金</span>' : ''}
       ${TEMP[c.code] ? '<span class="tag tmp">仮</span>' : ''}
       ${hasInd ? '<span class="tag gold">個別</span>' : ''}
       <span class="tag ${ti === 1 && c.rate === 100 ? '' : 'acc'}">${esc(['上代', '単価1', '単価2', '単価3', '単価4'][ti])}${c.rate !== 100 ? ' ' + c.rate + '%' : ''}</span></button>`;
   }
-  $('#list').innerHTML = (html || `<div class="empty">当てはまる得意先がありません。地域を「すべて」にすると見つかる場合があります。</div>`) +
+  $('#list').innerHTML = (html !== head ? html : head + `<div class="empty">当てはまる得意先がありません。地域を「すべて」にすると見つかる場合があります。</div>`) +
     `<div class="listfoot"><button class="btn" data-act="addcust">＋ 得意先を追加</button>${SET.removed.length ? `<button class="btn" data-act="showremoved">外した得意先（${SET.removed.length}）</button>` : ''}</div>`;
 }
 
@@ -292,6 +301,8 @@ function usualCodes(c) {
   return set;
 }
 const isHidden = code => SET.hidden.includes(code);
+// 「商品を選ぶ」に出すか：終売でも、その店にすでに入っている商品は（外せるように）出す
+const pickShown = (code, o) => !isHidden(code) || o.keep.has(code);
 function setCustProds(code, set) { SET.custProds[code] = [...set]; store.set('nh.settings', SET); }
 
 /* ---------- 詳細 ---------- */
@@ -304,7 +315,7 @@ function renderDetail() {
   const d = draftOf(c);
   const ti = tierIdx(c);
   const indiv = DB.indiv[c.code] || {};
-  const meta = [c.local ? 'タブレットで追加' : c.code, chainOf(c), c.area, TIER_LABEL[ti] + (c.rate !== 100 ? `・掛率${c.rate}%` : '')].filter(Boolean);
+  const meta = [c.local ? 'タブレットで追加' : c.code, ...new Set([areaOf(c), SET.areaFix[c.code] ? '' : c.area]), TIER_LABEL[ti] + (c.rate !== 100 ? `・掛率${c.rate}%` : '')].filter(Boolean);
   let h = `<div class="wrap">
     <button class="back" data-act="back">← 得意先一覧</button>
     <div><h1 class="cname">${esc(c.name)}</h1>
@@ -354,7 +365,7 @@ function renderDetail() {
     </div>`;
   }
   h += `<div class="plist">${rows || '<div class="empty">この店の商品がまだ決まっていません。上の「この店の商品を選ぶ」を押して、納品する商品にチェックを入れてください。</div>'}</div>
-    <div class="custacts">${c.local ? '<button class="btn" data-act="editcustomer">得意先の情報を直す</button>' : ''}<button class="btn dan" data-act="rmcustomer">${c.local ? 'この得意先を削除' : '閉業などで一覧から外す'}</button></div>
+    <div class="custacts"><button class="btn" data-act="openarea">地域を直す</button>${SET.deliv.length && !c.local ? `<button class="btn" data-act="togdeliv">${isDeliv(c) ? '配達先から外す' : '配達先に入れる'}</button>` : ''}${c.local ? '<button class="btn" data-act="editcustomer">得意先の情報を直す</button>' : ''}<button class="btn dan" data-act="rmcustomer">${c.local ? 'この得意先を削除' : '閉業などで一覧から外す'}</button></div>
     <p class="small">価格の数字を押すと、その店の仮の価格に変えられます。価格はすべて税抜。弥生販売の単価種類${c.rate !== 100 ? '・掛率' : ''}と個別価格表から計算しています。</p></div>`;
   const s = buildSlip(c, d);
   h += `<div class="slipbar"><div class="sum">
@@ -401,9 +412,27 @@ function overlayHTML() {
       <div class="btns"><button class="btn dan" data-act="del">削除</button><button class="btn" data-act="close">閉じる</button><button class="btn pri" data-act="printrec">伝票を印刷</button></div>
     </div></div>`;
   }
-  if (o.type === 'pick') {
+  if (o.type === 'deliv') return delivHTML(o);
+  if (o.type === 'area') return areaHTML(o);
+  if (o.type === 'endsale') {   // 終売などで「商品を選ぶ」に出さない商品（全店・全端末共通）
     let rows = '', cat = null;
     const prods = DB.products.filter(p => p.show).map(p => ({ p, g: groupOf(p) })).sort((a, b) => a.g[0] - b.g[0] || Number(a.p.code) - Number(b.p.code));
+    for (const x of prods) {
+      if (x.g[1] !== cat) { cat = x.g[1]; rows += `<div class="pcat">${esc(cat)}</div>`; }
+      const on = o.checked.has(x.p.code);
+      rows += `<button class="pick ${on ? 'on' : ''}" data-act="togp" data-code="${esc(x.p.code)}" aria-pressed="${on}"><span class="box2">${on ? '✓' : ''}</span><span class="pn"><span class="k"${on ? ' style="text-decoration:line-through;opacity:.6"' : ''}>${esc(x.p.name)}</span><span class="s">${esc(x.p.code)}${on ? '・一覧に出さない' : ''}</span></span></button>`;
+    }
+    return `<div class="overlay" data-act="close"><div class="sheet" role="dialog" aria-modal="true" aria-label="終売商品を整理">
+      <h2>終売商品を整理（全店共通）</h2>
+      <div class="small"><b>チェックした商品</b>は、どの店の「この店の商品を選ぶ」にも出なくなります。チェックを外せば元に戻ります。すでに「この店の商品」に入れてある店では、そのまま残ります。</div>
+      <div class="small">一覧に出さない商品：${prods.filter(x => o.checked.has(x.p.code)).length} / ${prods.length}</div>
+      <div class="plist">${rows}</div>
+      <div class="btns stick"><button class="btn" data-act="backend">やめる</button><button class="btn pri" data-act="saveend">保存</button></div>
+    </div></div>`;
+  }
+  if (o.type === 'pick') {
+    let rows = '', cat = null;
+    const prods = DB.products.filter(p => p.show && pickShown(p.code, o)).map(p => ({ p, g: groupOf(p) })).sort((a, b) => a.g[0] - b.g[0] || Number(a.p.code) - Number(b.p.code));
     for (const x of prods) {
       if (x.g[1] !== cat) { cat = x.g[1]; rows += `<div class="pcat">${esc(cat)}</div>`; }
       const on = o.checked.has(x.p.code);
@@ -414,7 +443,7 @@ function overlayHTML() {
     return `<div class="overlay" data-act="close"><div class="sheet" role="dialog" aria-modal="true" aria-label="商品を選ぶ">
       <h2>${esc(oc ? oc.name : '')} の商品を選ぶ</h2>
       <div class="small">チェックした商品だけが「この店の商品」に出ます。この店にだけ反映されます。</div>
-      <div class="btns" style="justify-content:flex-start"><button class="btn" data-act="pickall">すべてチェック</button><button class="btn" data-act="picknone">すべて外す</button><span class="small" style="align-self:center">表示 ${n} / ${prods.length} 商品</span></div>
+      <div class="btns" style="justify-content:flex-start"><button class="btn" data-act="pickall">すべてチェック</button><button class="btn" data-act="picknone">すべて外す</button><button class="btn" data-act="endsale">終売商品を整理</button><span class="small" style="align-self:center">表示 ${n} / ${prods.length} 商品</span></div>
       <div class="plist">${rows}</div>
       <div class="btns stick"><button class="btn" data-act="close">やめる</button><button class="btn pri" data-act="savepick">保存</button></div>
     </div></div>`;
@@ -529,6 +558,9 @@ $('#chips').addEventListener('click', e => { const b = e.target.closest('.chip')
 $('#list').addEventListener('click', e => {
   const f = e.target.closest('[data-act]');
   if (f && f.dataset.act === 'addcust') { openCustForm(null); return; }
+  if (f && f.dataset.act === 'pickdeliv') { openDeliv(); return; }
+  if (f && f.dataset.act === 'bulkarea') { if (!DB) return; UI.overlay = { type: 'deliv', mode: 'area', checked: new Set(), area: UI.area, q: '' }; UI.confirm = null; render(); paintDeliv(); return; }
+  if (f && (f.dataset.act === 'onlydeliv' || f.dataset.act === 'showall')) { UI.all = f.dataset.act === 'showall'; renderChips(); renderList(); $('#list').scrollTop = 0; return; }
   if (f && f.dataset.act === 'showremoved') { UI.overlay = { type: 'removed' }; UI.confirm = null; render(); return; }
   const b = e.target.closest('.row'); if (!b) return; UI.confirm = null;
   UI.sel = b.dataset.c; UI.view = 'cust'; UI.mode = null;
@@ -546,6 +578,8 @@ $('#detail').addEventListener('click', e => {
     a === 'rmcust' ? set.delete(k) : set.add(k); setCustProds(c.code, set); renderDetail();
   }
   else if (a === 'pickcust') { openPick(UI.sel); }
+  else if (a === 'openarea') { UI.overlay = { type: 'area', codes: [UI.sel] }; UI.confirm = null; render(); }
+  else if (a === 'togdeliv') { SET.deliv = SET.deliv.includes(UI.sel) ? SET.deliv.filter(k => k !== UI.sel) : SET.deliv.concat(UI.sel); store.set('nh.settings', SET); render(); }
   else if (a === 'rmcustomer') { UI.confirm = 'rmcustomer'; renderDetail(); $('#detail').scrollTop = 0; }
   else if (a === 'cancelrm') { UI.confirm = null; renderDetail(); }
   else if (a === 'dormcustomer') {
@@ -589,12 +623,23 @@ $('#ov').addEventListener('click', async e => {
   else if (a === 'del') { UI.confirm = 'del'; $('#ov').innerHTML = overlayHTML(); }
   else if (a === 'dodel') { SLIPS = SLIPS.filter(x => x.id !== UI.overlay.id); store.set('nh.slips', SLIPS); UI.overlay = null; UI.confirm = null; render(); }
   else if (a === 'togp') { const h = UI.overlay.checked, k = t.dataset.code; h.has(k) ? h.delete(k) : h.add(k); const sc = $('#ov .overlay').scrollTop; $('#ov').innerHTML = overlayHTML(); $('#ov .overlay').scrollTop = sc; }
-  else if (a === 'pickall') { DB.products.forEach(p => UI.overlay.checked.add(p.code)); $('#ov').innerHTML = overlayHTML(); }
+  else if (a === 'pickall') { DB.products.forEach(p => { if (p.show && pickShown(p.code, UI.overlay)) UI.overlay.checked.add(p.code); }); $('#ov').innerHTML = overlayHTML(); }
   else if (a === 'picknone') { UI.overlay.checked.clear(); $('#ov').innerHTML = overlayHTML(); }
+  else if (a === 'toarea') { if (UI.overlay.checked.size) { UI.overlay = { type: 'area', codes: [...UI.overlay.checked], back: UI.overlay }; render(); } }
+  else if (a === 'backdeliv') { UI.overlay = UI.overlay.back; render(); paintDeliv(); }
+  else if (a === 'setarea') { setArea(UI.overlay.codes, t.dataset.a); }
+  else if (a === 'newarea') { const v = $('#na').value.trim(); if (v && !['すべて', 'チェック済み'].includes(v)) setArea(UI.overlay.codes, v); else $('#na').focus(); }
+  else if (a === 'resetarea') { setArea(UI.overlay.codes, null); }
+  else if (a === 'togd') { const h = UI.overlay.checked, k = t.dataset.code; h.has(k) ? h.delete(k) : h.add(k); paintDeliv(); }
+  else if (a === 'darea') { UI.overlay.area = t.dataset.a; paintDeliv(); }
+  else if (a === 'dall' || a === 'dnone') { document.querySelectorAll('#ov .pick').forEach(b => { if (!b.hidden) a === 'dall' ? UI.overlay.checked.add(b.dataset.code) : UI.overlay.checked.delete(b.dataset.code); }); paintDeliv(); }
+  else if (a === 'savedeliv') { SET.deliv = [...UI.overlay.checked]; store.set('nh.settings', SET); UI.all = false; UI.area = 'すべて'; UI.overlay = null; render(); $('#list').scrollTop = 0; }
+  else if (a === 'endsale') { UI.overlay = { type: 'endsale', checked: new Set(SET.hidden), back: UI.overlay }; render(); $('#ov .overlay').scrollTop = 0; }
+  else if (a === 'backend') { UI.overlay = UI.overlay.back; render(); }
+  else if (a === 'saveend') { SET.hidden = [...UI.overlay.checked]; store.set('nh.settings', SET); UI.overlay = UI.overlay.back; render(); }
   else if (a === 'savepick') {
     const o = UI.overlay;
-    if (o.cust) { setCustProds(o.cust, o.checked); UI.mode = 'usual'; }
-    else { SET.hidden = DB.products.map(p => p.code).filter(k => !o.checked.has(k)); store.set('nh.settings', SET); }
+    setCustProds(o.cust, o.checked);
     UI.overlay = null; render();
   }
   else if (a === 'savetemp' || a === 'deltemp') {
@@ -663,10 +708,81 @@ $('#ov').addEventListener('change', async e => {
   } catch (err) { UI.msg = { err: true, text: err.message || String(err) }; }
   render();
 });
+/* ---------- 配達先を選ぶ ---------- */
+// 初めて選ぶときは、使ったことのある得意先（納品記録・店の商品・仮の価格・個別価格がある）にチェックを入れておく
+function openDeliv() {
+  if (!DB) return;
+  let checked = new Set(SET.deliv); const first = !checked.size;
+  if (first) {
+    const used = new Set([...SLIPS.map(r => r.custCode), ...Object.keys(SET.custProds), ...Object.keys(TEMP), ...Object.keys(DB.indiv).filter(k => Object.keys(DB.indiv[k]).length)]);
+    checked = new Set(activeCustomers().filter(c => !c.local && used.has(c.code)).map(c => c.code));
+  }
+  UI.overlay = { type: 'deliv', checked, first, area: 'すべて', q: '' }; UI.confirm = null; render(); paintDeliv();
+}
+/* ---------- 地域を直す ---------- */
+function setArea(codes, name) {   // name が null なら弥生のとおりに戻す
+  codes.forEach(k => {
+    const l = LOCAL.find(x => x.code === k);
+    if (l) { if (name) l.area = name; delete SET.areaFix[k]; }
+    else if (name) SET.areaFix[k] = name; else delete SET.areaFix[k];
+  });
+  store.set('nh.settings', SET); store.set('nh.custLocal', LOCAL);
+  const b = UI.overlay.back;
+  if (b) { b.checked = new Set(); b.done = name ? `${codes.length}店を「${name}」にしました。` : `${codes.length}店を弥生のとおりに戻しました。`; if (b.area !== 'すべて' && !listCustomers().some(c => areaOf(c) === b.area)) b.area = 'すべて'; }
+  UI.overlay = b || null; render(); if (b) paintDeliv();
+}
+function areaHTML(o) {
+  const cs = o.codes.map(custByCode).filter(Boolean), cur = new Set(cs.map(areaOf));
+  const as = [...new Set([...AREA_ORDER, ...activeCustomers().map(areaOf)])].filter(a => a !== '未分類').sort((a, b) => areaOrd(a) - areaOrd(b) || a.localeCompare(b, 'ja'));
+  const fixed = cs.filter(c => SET.areaFix[c.code]);
+  return `<div class="overlay" data-act="close"><div class="sheet" role="dialog" aria-modal="true" aria-label="地域を直す">
+    <h2>地域を直す（全端末共通）</h2>
+    <div><b>${esc(cs.slice(0, 5).map(c => c.name).join('、'))}</b>${cs.length > 5 ? ` ほか${cs.length - 5}店` : ''}</div>
+    <div class="small">移す先を押してください。弥生販売のデータは変わりません。弥生を読み込み直しても、ここで直した地域が残ります。</div>
+    <div class="seg">${as.map(a => `<button data-act="setarea" data-a="${esc(a)}" aria-pressed="${cur.size === 1 && cur.has(a)}">${esc(a)}</button>`).join('')}</div>
+    <div class="field"><label for="na"><b>新しい地域・分類を作る</b></label><div style="display:flex;gap:8px"><input id="na" maxlength="12" placeholder="例：輪島、直売所" autocomplete="off" style="flex:1;min-width:0"><button class="btn" data-act="newarea">作って移す</button></div></div>
+    <div class="btns">${fixed.length ? '<button class="btn" data-act="resetarea">弥生のとおりに戻す</button>' : ''}<button class="btn" data-act="${o.back ? 'backdeliv' : 'close'}">やめる</button></div>
+  </div></div>`;
+}
+function delivHTML(o) {
+  const am = o.mode === 'area';
+  const cs = am ? listCustomers() : activeCustomers().filter(c => !c.local);
+  cs.sort((a, b) => areaOrd(areaOf(a)) - areaOrd(areaOf(b)) || areaOf(a).localeCompare(areaOf(b), 'ja') || norm(a.kana || a.name).localeCompare(norm(b.kana || b.name), 'ja'));
+  const as = ['すべて', ...new Set(cs.map(areaOf)), 'チェック済み']; let rows = '', cur = null;
+  for (const c of cs) {
+    const a = areaOf(c); if (a !== cur) { cur = a; rows += `<div class="pcat" data-a="${esc(a)}">${esc(a)}</div>`; }
+    const on = o.checked.has(c.code);
+    rows += `<button class="pick ${on ? 'on' : ''}" data-act="togd" data-code="${esc(c.code)}" data-a="${esc(a)}" data-n="${esc(norm(c.name) + ' ' + norm(c.kana) + ' ' + c.code)}" aria-pressed="${on}"><span class="box2">${on ? '✓' : ''}</span><span class="pn"><span class="k">${esc(c.name)}</span><span class="s">${esc(c.code)}${c.addr ? '　' + esc(c.addr.replace(/^石川県/, '')) : ''}</span></span></button>`;
+  }
+  return `<div class="overlay" data-act="close"><div class="sheet" role="dialog" aria-modal="true" aria-label="${am ? '地域を直す' : '配達先を選ぶ'}">
+    <h2>${am ? '地域をまとめて直す' : '配達先を選ぶ（全端末共通）'}</h2>
+    ${o.done ? `<div class="msg">${esc(o.done)}</div>` : ''}
+    <div class="small">${am ? '直したい得意先にチェックを入れて、下の「移す先を選ぶ」を押してください。' : 'チェックした得意先だけが、ふだんの一覧に出ます。ほかの得意先も消えません。検索するか「全部」を押すと出ます。弥生販売のデータは変わりません。'}</div>
+    ${o.first ? '<div class="small"><b>納品記録・店の商品・仮の価格・個別価格のある得意先に、先にチェックを入れてあります。</b></div>' : ''}
+    <div class="field"><input id="dq" type="search" placeholder="得意先名・ふりがな・コードでしぼる" autocomplete="off" value="${esc(o.q)}"></div>
+    <div class="seg dseg">${as.map(a => `<button data-act="darea" data-a="${esc(a)}">${esc(a)}</button>`).join('')}</div>
+    <div class="btns" style="justify-content:flex-start"><button class="btn" data-act="dall">出ている店を全部チェック</button><button class="btn" data-act="dnone">出ている店を全部外す</button></div>
+    <div class="plist">${rows}</div>
+    <div class="btns stick"><span class="small" id="dcount" style="align-self:center;margin-right:auto"></span><button class="btn" data-act="close">やめる</button>${am ? '<button class="btn pri" data-act="toarea">移す先を選ぶ</button>' : '<button class="btn pri" data-act="savedeliv">保存</button>'}</div>
+  </div></div>`;
+}
+function paintDeliv() {   // 件数が多いので、作り直さずに表示だけ変える
+  const o = UI.overlay, q = norm(o.q), seen = new Set(); let n = 0;
+  document.querySelectorAll('#ov .pick').forEach(b => {
+    const on = o.checked.has(b.dataset.code); if (on) n++;
+    if (b.classList.contains('on') !== on) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.firstElementChild.textContent = on ? '✓' : ''; }
+    b.hidden = !((o.area === 'すべて' || (o.area === 'チェック済み' ? on : b.dataset.a === o.area)) && (!q || b.dataset.n.includes(q)));
+    if (!b.hidden) seen.add(b.dataset.a);
+  });
+  document.querySelectorAll('#ov .pcat').forEach(x => { x.hidden = !seen.has(x.dataset.a); });
+  document.querySelectorAll('#ov .dseg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.a === o.area));
+  $('#dcount').textContent = o.mode === 'area' ? `${n}店を選択中` : `配達先 ${n}店`;
+}
+$('#ov').addEventListener('input', e => { if (e.target.id === 'dq') { UI.overlay.q = e.target.value; paintDeliv(); } });
 function openPick(cust) {
   if (!DB) return;
-  const checked = cust ? usualCodes(custByCode(cust)) : new Set(DB.products.map(p => p.code).filter(k => !isHidden(k)));
-  UI.overlay = { type: 'pick', cust: cust || null, checked }; UI.confirm = null; render();
+  const checked = usualCodes(custByCode(cust));
+  UI.overlay = { type: 'pick', cust, checked, keep: new Set(checked) }; UI.confirm = null; render();
 }
 function downloadXlsx(rows, sheet, base, widths) {
   const ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = widths.map(w => ({ wch: w }));
