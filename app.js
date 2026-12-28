@@ -390,7 +390,7 @@ function renderDetail() {
     </div>`;
   }
   h += `<div class="plist">${rows || '<div class="empty">この店の商品がまだ決まっていません。上の「この店の商品を選ぶ」を押して、納品する商品にチェックを入れてください。</div>'}</div>
-    <div class="custacts"><button class="btn" data-act="togpin">${SET.pins[c.code] ? '固定を外す' : '上に固定'}</button><button class="btn" data-act="openmemo">${memoOf(c) ? 'メモを直す' : 'メモを書く'}</button><button class="btn" data-act="openarea">地域を直す</button>${SET.deliv.length && !c.local ? `<button class="btn" data-act="togdeliv">${isDeliv(c) ? '配達先から外す' : '配達先に入れる'}</button>` : ''}${c.local ? '<button class="btn" data-act="editcustomer">得意先の情報を直す</button>' : ''}<button class="btn dan" data-act="rmcustomer">${c.local ? 'この得意先を削除' : '閉業などで一覧から外す'}</button></div>
+    <div class="custacts"><button class="btn" data-act="openarea">地域を直す</button>${SET.deliv.length && !c.local ? `<button class="btn" data-act="togdeliv">${isDeliv(c) ? '配達先から外す' : '配達先に入れる'}</button>` : ''}${c.local ? '<button class="btn" data-act="editcustomer">得意先の情報を直す</button>' : ''}<button class="btn" data-act="togpin">${SET.pins[c.code] ? '固定を外す' : '上に固定'}</button><button class="btn" data-act="openmemo">${memoOf(c) ? 'メモを直す' : 'メモを書く'}</button><button class="btn dan" data-act="rmcustomer">${c.local ? 'この得意先を削除' : '閉業などで一覧から外す'}</button></div>
     <p class="small">価格の数字を押すと、その店の仮の価格に変えられます。価格はすべて税抜。弥生販売の単価種類${c.rate !== 100 ? '・掛率' : ''}と個別価格表から計算しています。</p></div>`;
   const s = buildSlip(c, d);
   h += `<div class="slipbar"><div class="sum">
