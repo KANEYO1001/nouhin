@@ -30,6 +30,7 @@ const SYNC = (() => {
     LOCAL.forEach(c => put(`cust~${c.code}`, c));
     SLIPS.forEach(r => put(`slip~${r.id}`, r));
     put('set~jodai', SET.jodaiKeywords || []);
+    if (SET.areaOrder.length) put('set~areas', SET.areaOrder);
     put('co~main', CO_SHARED.map(k => CO[k] || ''));
     put(`dev~${DEV}`, { prefix: CO.prefix || '', kind: isPC() ? 'パソコン' : 'タブレット' });
     return o;
@@ -52,6 +53,7 @@ const SYNC = (() => {
       touched.add(k === 'cust' ? 'nh.custLocal' : 'nh.slips');
     }
     else if (id === 'set~jodai') { if (v) SET.jodaiKeywords = v; touched.add('nh.settings'); }
+    else if (id === 'set~areas') { SET.areaOrder = v || []; touched.add('nh.settings'); }
     else if (id === 'co~main') { if (v) CO_SHARED.forEach((x, i) => { CO[x] = v[i]; }); touched.add('nh.company'); }
   }
   const valueOf = { 'nh.settings': () => SET, 'nh.temp': () => TEMP, 'nh.custLocal': () => LOCAL, 'nh.slips': () => SLIPS, 'nh.company': () => CO };
@@ -72,7 +74,7 @@ const SYNC = (() => {
   }
   if (!load().hidV) mut(s => { if (s.joined) { s.pending = Object.assign(hiddenDiff('2026-01-01T00:00:00.000Z'), s.pending); s.cursor = 0; } s.hidV = 1; });
   // 同期する項目が増えた版では、1回だけ全部を受け取り直す（前の版が読み飛ばした項目を取りこぼさないため）
-  if ((load().sch || 0) < 16) mut(s => { s.cursor = 0; s.sch = 16; });
+  if ((load().sch || 0) < 17) mut(s => { s.cursor = 0; s.sch = 17; });
   function changed(k) {
     if (k === 'nh.data') { if (load().joined) mut(s => { s.pending.data = { at: now() }; }); flushSoon(); return; }
     const cur = flatten(), at = now(), diff = {};
@@ -87,7 +89,7 @@ const SYNC = (() => {
     if (e.key === 'nh.sync') { paint(); return; }
     if (!KEYS.includes(e.key) || !e.newValue) return;
     const v = JSON.parse(e.newValue);
-    if (e.key === 'nh.settings') { SET = v; if (!Array.isArray(SET.deliv)) SET.deliv = []; if (!SET.areaFix) SET.areaFix = {}; } else if (e.key === 'nh.temp') TEMP = v; else if (e.key === 'nh.custLocal') LOCAL = v;
+    if (e.key === 'nh.settings') { SET = v; if (!Array.isArray(SET.deliv)) SET.deliv = []; if (!SET.areaFix) SET.areaFix = {}; if (!Array.isArray(SET.areaOrder)) SET.areaOrder = []; } else if (e.key === 'nh.temp') TEMP = v; else if (e.key === 'nh.custLocal') LOCAL = v;
     else if (e.key === 'nh.slips') SLIPS = v; else if (e.key === 'nh.company') CO = v; else DB = v;
     shadow = flatten(); renderSoon();
   });
@@ -246,7 +248,7 @@ const SYNC = (() => {
         <div>この端末の伝票番号の頭文字：<b>${esc(CO.prefix || 'なし')}</b></div>
         ${dup ? '<div class="msg err">ほかの端末と伝票番号の頭文字が同じです。「データ更新」→「伝票の会社情報」で、端末ごとに違う文字にしてください。</div>' : ''}` :
         '<div>カネヨのGoogleアカウントでログインしてください。最初の1回だけです。</div>'}
-      <div class="small">同期するもの：弥生のデータ、仮の価格、店ごとの商品、得意先の追加・外す、納品記録、会社情報、終売商品、配達先、直した地域。<br>端末ごとのもの：入力途中の数量、角印、伝票番号。</div>
+      <div class="small">同期するもの：弥生のデータ、仮の価格、店ごとの商品、得意先の追加・外す、納品記録、会社情報、終売商品、配達先、直した地域、カテゴリの順番。<br>端末ごとのもの：入力途中の数量、角印、伝票番号。</div>
       <div class="btns">${user ? '<button class="btn" data-act="sync-logout">ログアウト</button>' : ''}<button class="btn" data-act="close">閉じる</button>
         ${user && !err ? '' : `<button class="btn pri" data-act="sync-login">${user ? '別のアカウントでログイン' : 'Googleでログイン'}</button>`}</div>
     </div></div>`;

@@ -14,6 +14,7 @@ let SET = store.get('nh.settings', { jodaiKeywords: ['Aコープ', 'ロッキー
 if (!Array.isArray(SET.hidden)) SET.hidden = [];
 if (!SET.custProds || typeof SET.custProds !== 'object') SET.custProds = {};
 if (!Array.isArray(SET.deliv)) SET.deliv = [];                     // 配達先（空なら全部の得意先を一覧に出す）
+if (!Array.isArray(SET.areaOrder)) SET.areaOrder = [];              // 自分で決めたカテゴリの順番（空なら初期の順）
 if (!SET.areaFix || typeof SET.areaFix !== 'object') SET.areaFix = {}; // 価格帳で直した地域（得意先コード→地域名）。弥生より優先
 if (!Array.isArray(SET.removed)) SET.removed = [];                 // タブレットで一覧から外した得意先（閉業など）
 if (!Array.isArray(SET.chains)) SET.chains = ['Aコープ', 'ロッキー']; // 地域とは別のタブにまとめるチェーン店
@@ -242,7 +243,8 @@ function listCustomers() { const a = activeCustomers(); if (!delivOnly()) return
 function chainOf(c) { return (SET.chains || []).find(k => k && norm(c.name).includes(norm(k))) || null; }
 // 一覧のタブ：Aコープ・ロッキーなどのチェーン店は地域とは別のタブ、それ以外は地域（在所）
 function areaOf(c) { return SET.areaFix[c.code] || chainOf(c) || c.area || '未分類'; }
-function areaOrd(a) { const ci = (SET.chains || []).indexOf(a); if (ci >= 0) return -100 + ci; const i = AREA_ORDER.indexOf(a); return i < 0 ? (a === '未分類' ? 99 : 50) : i; }
+function areaOrd(a) { const k = SET.areaOrder.indexOf(a); return k >= 0 ? k - 10000 : areaOrd0(a); }
+function areaOrd0(a) { const ci = (SET.chains || []).indexOf(a); if (ci >= 0) return -100 + ci; const i = AREA_ORDER.indexOf(a); return i < 0 ? (a === '未分類' ? 99 : 50) : i; }
 function areas() {
   const set = new Set(listCustomers().map(areaOf));
   const ord = areaOrd;
@@ -434,6 +436,12 @@ function overlayHTML() {
   }
   if (o.type === 'deliv') return delivHTML(o);
   if (o.type === 'area') return areaHTML(o);
+  if (o.type === 'aorder') return `<div class="overlay" data-act="close"><div class="sheet" role="dialog" aria-modal="true" aria-label="カテゴリの順番">
+    <h2>カテゴリの順番（全端末共通）</h2>
+    <div class="small">「▲」「▼」で動かし、「保存」を押してください。上から順に、一覧の上のタブが左から並びます。</div>
+    <div class="plist">${o.list.map((a, i) => `<div class="aord"><b>${i + 1}．${esc(a)}</b><span><button class="btn" data-act="aup" data-i="${i}" aria-label="${esc(a)}を上へ" ${i ? '' : 'disabled'}>▲</button><button class="btn" data-act="adown" data-i="${i}" aria-label="${esc(a)}を下へ" ${i < o.list.length - 1 ? '' : 'disabled'}>▼</button><button class="btn" data-act="atop" data-i="${i}" ${i ? '' : 'disabled'}>一番上</button></span></div>`).join('')}</div>
+    <div class="btns stick"><button class="btn" data-act="close">やめる</button><button class="btn pri" data-act="saveaorder">保存</button></div>
+  </div></div>`;
   if (o.type === 'endsale') {   // 終売などで「商品を選ぶ」に出さない商品（全店・全端末共通）
     let rows = '', cat = null;
     const prods = DB.products.filter(p => p.show).map(p => ({ p, g: groupOf(p) })).sort((a, b) => a.g[0] - b.g[0] || Number(a.p.code) - Number(b.p.code));
@@ -644,6 +652,13 @@ $('#ov').addEventListener('click', async e => {
   else if (a === 'togp') { const h = UI.overlay.checked, k = t.dataset.code; h.has(k) ? h.delete(k) : h.add(k); const sc = $('#ov .overlay').scrollTop; $('#ov').innerHTML = overlayHTML(); $('#ov .overlay').scrollTop = sc; }
   else if (a === 'pickall') { DB.products.forEach(p => { if (p.show && pickShown(p.code, UI.overlay)) UI.overlay.checked.add(p.code); }); $('#ov').innerHTML = overlayHTML(); }
   else if (a === 'picknone') { UI.overlay.checked.clear(); $('#ov').innerHTML = overlayHTML(); }
+  else if (a === 'aorder') { UI.overlay = { type: 'aorder', list: areas() }; render(); }
+  else if (a === 'aup' || a === 'adown' || a === 'atop') {
+    const l = UI.overlay.list, i = +t.dataset.i, j = a === 'aup' ? i - 1 : a === 'adown' ? i + 1 : 0;
+    if (j >= 0 && j < l.length) l.splice(j, 0, l.splice(i, 1)[0]);
+    const sc = $('#ov .overlay').scrollTop; $('#ov').innerHTML = overlayHTML(); $('#ov .overlay').scrollTop = sc;
+  }
+  else if (a === 'saveaorder') { const l = UI.overlay.list; SET.areaOrder = l.concat(SET.areaOrder.filter(x => !l.includes(x))); store.set('nh.settings', SET); UI.overlay = null; render(); }
   else if (a === 'toarea') { if (UI.overlay.checked.size) { UI.overlay = { type: 'area', codes: [...UI.overlay.checked], back: UI.overlay }; render(); } }
   else if (a === 'backdeliv') { UI.overlay = UI.overlay.back; render(); paintDeliv(); }
   else if (a === 'setarea') { setArea(UI.overlay.codes, t.dataset.a); }
@@ -780,7 +795,7 @@ function delivHTML(o) {
     ${o.first ? '<div class="small"><b>納品記録・店の商品・仮の価格・個別価格のある得意先に、先にチェックを入れてあります。</b></div>' : ''}
     <div class="field"><input id="dq" type="search" placeholder="得意先名・ふりがな・コードでしぼる" autocomplete="off" value="${esc(o.q)}"></div>
     <div class="seg dseg">${as.map(a => `<button data-act="darea" data-a="${esc(a)}">${esc(a)}</button>`).join('')}</div>
-    <div class="btns" style="justify-content:flex-start"><button class="btn" data-act="dall">出ている店を全部チェック</button><button class="btn" data-act="dnone">出ている店を全部外す</button></div>
+    <div class="btns" style="justify-content:flex-start"><button class="btn" data-act="dall">出ている店を全部チェック</button><button class="btn" data-act="dnone">出ている店を全部外す</button>${am ? '<button class="btn" data-act="aorder">カテゴリの順番を変える</button>' : ''}</div>
     <div class="plist">${rows}</div>
     <div class="btns stick"><span class="small" id="dcount" style="align-self:center;margin-right:auto"></span><button class="btn" data-act="close">やめる</button>${am ? '<button class="btn pri" data-act="toarea">移す先を選ぶ</button>' : '<button class="btn pri" data-act="savedeliv">保存</button>'}</div>
   </div></div>`;
