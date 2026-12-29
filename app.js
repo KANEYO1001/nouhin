@@ -255,6 +255,35 @@ function areas() {
 // よく使う順：この90日に、店を開いた日（この端末）と納品記録のある日（全端末）の日数で数える。
 // 使っている最中に並びが動かないよう、数え直すのは開き直したときと日付が変わったときだけ
 const dayOf = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+/* ---------- 伝票の日付（売上日） ----------
+   r.date（YYYY-MM-DD）があればその日、なければ保存した日。r.at は保存した日時のまま変えない。 */
+const saleDay = r => r.date || dayOf(r.at);
+const dayLabel = (s, opt) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('ja-JP', opt || { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' }); };
+const plusDay = n => { const d = new Date(); d.setDate(d.getDate() + n); return dayOf(d); };
+const validDay = s => /^20\d\d-\d\d-\d\d$/.test(s || '');
+// これから作る納品書の日付。続けて何店か作れるよう覚えておき、日が変わるか開き直すと今日に戻る
+let SLIPDAY = { set: '', day: '' };
+const slipDay = () => SLIPDAY.set === plusDay(0) && SLIPDAY.day ? SLIPDAY.day : plusDay(0);
+function dateRow(day, note) {
+  const t = plusDay(0), t1 = plusDay(1), b = (v, l) => `<button data-act="setday" data-v="${v}" aria-pressed="${day === v}">${l}</button>`;
+  return `<div class="dayrow ${day === t ? '' : 'other'}"><label for="slipday"><b>伝票の日付</b></label>
+    <input type="date" id="slipday" value="${day}" min="2020-01-01" max="2099-12-31" required>
+    <span class="seg">${b(t, '今日')}${b(t1, '明日')}</span>
+    <span class="daynote">${esc(dayLabel(day))}${day === t ? '' : '（今日ではない日付です）'}</span>${note ? `<span class="small dayfull">${note}</span>` : ''}</div>`;
+}
+function setSlipDay(v) {
+  const o = UI.overlay; if (!o) return;
+  if (validDay(v)) {
+    if (o.type === 'slip') SLIPDAY = { set: plusDay(0), day: v };
+    else { const r = SLIPS.find(x => x.id === o.id); if (r && saleDay(r) !== v) { r.date = v; store.set('nh.slips', SLIPS); renderDetail(); } }
+  }
+  // 日付の欄そのものは作り直さない（キーボードで入力している途中でカーソルが外れないように）
+  const t = document.createElement('div'); t.innerHTML = overlayHTML();
+  $('#ov .dayrow').className = t.querySelector('.dayrow').className;
+  ['.dayrow .seg', '.dayrow .daynote', '.pv-zoom'].forEach(q => { const a = $('#ov ' + q), b = t.querySelector(q); if (a && b) a.innerHTML = b.innerHTML; });
+}
+function repaintOv() { const sc = $('#ov .overlay').scrollTop; $('#ov').innerHTML = overlayHTML(); fitPreview(); $('#ov .overlay').scrollTop = sc; }
+const shownDay = () => { const o = UI.overlay; if (o.type === 'slip') return slipDay(); const r = SLIPS.find(x => x.id === o.id); return r ? saleDay(r) : ''; };
 let USE = store.get('nh.use', {}), RANK = { day: '', n: {} };
 function useCount(code) {
   const today = dayOf(Date.now());
@@ -419,7 +448,8 @@ function overlayHTML() {
     const conf = UI.confirm === 'clear' ? `<div class="confirm">入力した数量をすべて消しますか？<span class="btns"><button class="btn" data-act="cancelc">やめる</button><button class="btn dan" data-act="doclear">消す</button></span></div>` : '';
     return `<div class="overlay" data-act="close"><div class="sheet" role="dialog" aria-modal="true" aria-label="納品書">
       <h2>${esc(c.name)} 様　納品内容</h2>
-      <div class="small">${new Date().toLocaleDateString('ja-JP')}　${esc(TIER_LABEL[tierIdx(c)])}${c.rate !== 100 ? '・掛率' + c.rate + '%' : ''}　${esc(c.deal)}</div>
+      <div class="small">${esc(TIER_LABEL[tierIdx(c)])}${c.rate !== 100 ? '・掛率' + c.rate + '%' : ''}　${esc(c.deal)}</div>
+      ${dateRow(slipDay())}
       ${slipTableHTML(s)}${conf}
       <div class="btns"><button class="btn dan" data-act="clear">数量をクリア</button><button class="btn" data-act="close">閉じる</button><button class="btn" data-act="save">納品記録に保存</button><button class="btn pri" data-act="printslip">保存して伝票を印刷</button></div>
       <div class="small">「保存して伝票を印刷」を押すと、伝票番号を付けて納品記録に保存し、印刷の画面を開きます。</div>
@@ -432,7 +462,8 @@ function overlayHTML() {
     const r = SLIPS.find(x => x.id === o.id); if (!r) return '';
     const conf = UI.confirm === 'del' ? `<div class="confirm">この記録を削除しますか？<span class="btns"><button class="btn" data-act="cancelc">やめる</button><button class="btn dan" data-act="dodel">削除する</button></span></div>` : '';
     return `<div class="overlay" data-act="close"><div class="sheet" role="dialog" aria-modal="true" aria-label="納品記録">
-      <h2>${esc(r.custName)} 様</h2><div class="small">${new Date(r.at).toLocaleString('ja-JP')}　得意先コード ${esc(r.custCode)}${r.no ? '　伝票 No. ' + esc(r.no) + (r.printed ? '（印刷 ' + r.printed + '回）' : '') : ''}</div>
+      <h2>${esc(r.custName)} 様</h2><div class="small">${new Date(r.at).toLocaleString('ja-JP')} 保存　得意先コード ${esc(r.custCode)}${r.no ? '　伝票 No. ' + esc(r.no) + (r.printed ? '（印刷 ' + r.printed + '回）' : '') : ''}</div>
+      ${dateRow(saleDay(r), r.printed ? '印刷済みです。日付を変えたときは、伝票を印刷し直してください。' : '')}
       ${slipTableHTML(r.slip)}${conf}
       <div class="btns"><button class="btn dan" data-act="del">削除</button><button class="btn" data-act="close">閉じる</button><button class="btn pri" data-act="printrec">伝票を印刷</button></div>
     </div></div>`;
@@ -559,14 +590,14 @@ function welcomeHTML() {
     <div><button class="filebtn" data-act="data">データを読み込む</button></div></div>`;
 }
 function recordsHTML() {
-  const list = SLIPS.slice().sort((a, b) => b.at.localeCompare(a.at));
+  const list = SLIPS.slice().sort((a, b) => saleDay(b).localeCompare(saleDay(a)) || b.at.localeCompare(a.at));
   let h = `<div class="wrap"><button class="back" data-act="back">← 得意先一覧</button><h1 class="cname">納品記録</h1>
     <p class="info">「納品記録に保存」した納品内容です。このタブレットの中に保存されています。</p>`;
   let day = null;
   for (const r of list) {
-    const d = new Date(r.at).toLocaleDateString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' });
+    const d = dayLabel(saleDay(r));
     if (d !== day) { day = d; h += `<h2 style="font-size:15px;color:var(--muted);margin:8px 0 0">${esc(d)}</h2>`; }
-    h += `<button class="rec" data-rec="${esc(r.id)}"><span><b>${esc(r.custName)}</b><br><span class="small">${new Date(r.at).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}${r.no ? '・No.' + esc(r.no) : ''}・${r.slip.lines.length}品 ${r.slip.count}点${r.slip.jodai ? '・上代 ' + yen(r.slip.jsub) + '円' : ''}</span></span><span class="amt">${yen(r.slip.sub)}円</span></button>`;
+    h += `<button class="rec" data-rec="${esc(r.id)}"><span><b>${esc(r.custName)}</b><br><span class="small">${saleDay(r) === dayOf(r.at) ? new Date(r.at).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : dayLabel(dayOf(r.at), { month: 'numeric', day: 'numeric' }) + ' 作成'}${r.no ? '・No.' + esc(r.no) : ''}・${r.slip.lines.length}品 ${r.slip.count}点${r.slip.jodai ? '・上代 ' + yen(r.slip.jsub) + '円' : ''}</span></span><span class="amt">${yen(r.slip.sub)}円</span></button>`;
   }
   if (!list.length) h += '<p class="empty">まだ記録はありません。</p>';
   return h + '</div>';
@@ -648,8 +679,10 @@ $('#ov').addEventListener('click', async e => {
     UI.overlay = { type: 'print', id: r.id }; UI.confirm = null; render();
   }
   else if (a === 'printrec') { const r = SLIPS.find(x => x.id === UI.overlay.id); if (!r) return; ensureNo(r); UI.overlay = { type: 'print', id: r.id }; UI.confirm = null; render(); }
-  else if (a === 'third') { UI.overlay.third = t.dataset.v; $('#ov').innerHTML = overlayHTML(); fitPreview(); }
-  else if (a === 'doprint') { const o = UI.overlay; const r = SLIPS.find(x => x.id === o.id); if (r) printRecord(r, o.third || r.third || defaultThird(r)); }
+  else if (a === 'setday') { $('#slipday').value = t.dataset.v; setSlipDay(t.dataset.v); }
+  else if (a === 'popt') { const v = t.dataset.v; UI.overlay[t.dataset.k] = v === 'true' ? true : v === 'false' ? false : v; repaintOv(); }
+  else if (a === 'cutline') { CO.cutLine = !!t.dataset.v; saveCompany(); repaintOv(); }
+  else if (a === 'doprint') { const o = UI.overlay; const r = SLIPS.find(x => x.id === o.id); if (r) printRecord(r, formOpts(r, o)); }
   else if (a === 'company') { UI.overlay = { type: 'company' }; UI.msg = null; UI.confirm = null; render(); }
   else if (a === 'saveco') { readCompanyForm(); UI.msg = saveCompany() ? { text: '保存しました。' } : { err: true, text: '保存できませんでした。' }; $('#ov').innerHTML = overlayHTML(); }
   else if (a === 'delseal') { readCompanyForm(); CO.seal = ''; saveCompany(); UI.msg = { text: '角印を外しました。' }; $('#ov').innerHTML = overlayHTML(); }
@@ -726,7 +759,9 @@ $('#ov').addEventListener('click', async e => {
     store.set('nh.settings', SET); UI.msg = { text: '設定を保存しました。新しく開いた得意先から反映されます。' }; render();
   }
 });
+$('#ov').addEventListener('focusout', e => { if (e.target.id === 'slipday' && UI.overlay && !validDay(e.target.value)) e.target.value = shownDay(); });
 $('#ov').addEventListener('change', async e => {
+  if (e.target.id === 'slipday') { setSlipDay(e.target.value); return; }
   if (e.target.id === 'sealfile' && e.target.files.length) {
     const f = e.target.files[0]; readCompanyForm();
     const url = await new Promise((ok, ng) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = ng; fr.readAsDataURL(f); });

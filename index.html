@@ -124,6 +124,13 @@ tr.jd td{color:var(--accent)}
 .field{display:flex;flex-direction:column;gap:6px}
 .field input{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);font-size:17px}
 .small{font-size:13px;color:var(--muted)}
+.dayrow{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;background:var(--surface2);border-radius:10px;padding:10px 14px}
+.dayrow.other{background:var(--warn);color:var(--warnInk)}
+.dayrow input{padding:8px 10px;min-height:42px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font-size:17px}
+.dayrow .seg button{color:var(--ink)}
+.dayrow .seg button[aria-pressed="true"]{color:var(--surface)}
+.dayrow .daynote{font-weight:700}
+.dayrow .dayfull{flex-basis:100%;color:inherit}
 .rec{display:flex;justify-content:space-between;gap:12px;align-items:center;width:100%;text-align:left;border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:12px 14px;min-height:60px}
 .rec .amt{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
 .btns.stick{position:sticky;bottom:-22px;background:var(--surface);padding:12px 0;border-top:1px solid var(--line)}
@@ -182,8 +189,25 @@ tr.jd td{color:var(--accent)}
 .pv-scroll{overflow:auto;background:#9A9A96;border-radius:10px;padding:10px;max-height:62vh}
 .pv-zoom .pv-page{background:#fff;margin:0 auto 10px;box-shadow:0 1px 4px rgba(0,0,0,.3)}
 .pv-page{width:210mm;height:297mm;padding:7mm 9mm;box-sizing:border-box;color:#000;font-family:var(--sans);font-size:9pt;line-height:1.35;display:flex;flex-direction:column;overflow:hidden;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.pv-page.three .pv-part{flex:1 1 0;min-height:0}
-.pv-cut{border-top:0.3mm dashed #888;margin:2.5mm -9mm}
+.pv-page.two,.pv-page.three{display:block;padding:0;position:relative}
+.pv-page.two .pv-part{height:148.5mm;box-sizing:border-box;padding:6mm 9mm 5mm;overflow:hidden}
+.pv-page.three .pv-part{height:99mm;box-sizing:border-box;padding:4.5mm 9mm 4mm;overflow:hidden;gap:1.4mm}
+.two .nohinU{gap:1.6mm}
+.pv-page.dense .pv-t th,.pv-page.dense .pv-t td{height:3.6mm;padding-top:0;padding-bottom:0;font-size:7.5pt;line-height:1.15}
+.pv-title.long{font-size:13pt;padding:0.8mm 4mm;letter-spacing:.06em}
+.pv-sign{display:flex;border:0.25mm solid #000;height:13mm;width:92mm;align-self:flex-end;margin-top:auto;flex:none}
+.pv-sign b{border-right:0.25mm solid #000;padding:0 3mm;display:flex;align-items:center;font-size:8.5pt;white-space:nowrap}
+.pv-sign span{padding:.6mm 1.6mm;font-size:7.5pt}
+.pv-foot .pv-sign{height:12.5mm;width:78mm;align-self:flex-start;margin:3.2mm 0 0}
+.pv-sum{flex:none}
+.pv-sum .k{white-space:nowrap}
+.pv-rside{display:flex;flex-direction:column;align-items:flex-end}
+.pv-rside .pv-sum{align-self:flex-end}
+.pv-sum.s1{grid-template-columns:auto 30mm}
+.pv-sum.s1 .k.tot{border-left:0}
+.popts{display:flex;flex-direction:column;gap:8px}
+.popts .lab{font-size:13px;color:var(--muted);align-self:center;width:76px}
+.pv-cut{position:absolute;left:0;right:0;border-top:0.3mm dashed #888;height:0}
 .pv-part{display:flex;flex-direction:column;gap:2mm;position:relative}
 .pv-head{display:grid;grid-template-columns:1fr 92mm;gap:4mm}
 .pv-to{padding-top:6mm;font-size:9.5pt}
